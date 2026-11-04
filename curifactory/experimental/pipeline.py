@@ -381,7 +381,14 @@ class Pipeline:
             pipeline_run_num=self.run_number,
             reference_name=self.reference,
             map=map,
-            parameters=html.escape(json.dumps(self.parameters, indent=2, default=str)),
+            parameters=html.escape(
+                json.dumps(
+                    self.parameters,
+                    indent=2,
+                    default=str,
+                    cls=cf.utils.SafeSerializableDictionary,
+                )
+            ),
             pipeline_metadata={
                 "Pipeline class": self.__class__.__name__,
                 "Pipeline name": self.name,

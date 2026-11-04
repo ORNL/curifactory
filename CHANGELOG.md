@@ -5,6 +5,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [unreleased]
+
+### Added
+
+* `cf history` command to list all previous pipeline/CLI lines run to `curifactory.experimental`
+* Storage in db for additional pipeline run metadata (success/exception info,
+  user and hostname etc.) to `curifactory.experimental`
+* full parity of experimental report outputs with previous curifactory API
+* Ability to run a pipeline with previous pipelines while picking up all leaves
+  in previous pipelines to `curifactory.experimental`
+
+### Fixed
+
+* JSON column types in db tables breaking in `curifactory.experimental`
+* Cacher path override formatting not working in `curifactory.experimental`
+* Non-primitive dictionary keys in pipeline parameters breaking json
+serialization
+
+
+
+
 ## [0.20.5] - 2026-09-11
 
 ### Added

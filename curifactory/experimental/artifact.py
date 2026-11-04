@@ -851,6 +851,10 @@ class ArtifactFilter:
         else:
             return ArtifactList(artifacts=self.artifacts)
 
+    def get(self):
+        artifact = self.resolve()
+        return artifact.get()
+
     def list(self):
         """TODO: maybe this should return ArtifactList instead?"""
         return self.artifacts

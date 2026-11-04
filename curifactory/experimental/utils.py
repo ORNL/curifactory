@@ -1,4 +1,5 @@
 import argparse
+import json
 import logging
 import os
 import platform
@@ -15,6 +16,31 @@ class FailsafeDict(dict):
             return super().__getitem__(item)
         except KeyError:
             return "{" + str(item) + "}"
+
+
+class SafeSerializableDictionary(json.JSONEncoder):
+    """Trying to json serialize pipeline parameters to save in the db can
+    break if a parameter is a dictionary with a non-standard key type.
+    This turns anything non-string/number into a string."""
+
+    # https://stackoverflow.com/questions/28079221/json-serializing-non-string-dictionary-keys
+    def _encode(self, obj):
+        if isinstance(obj, dict):
+
+            def safeify_non_standard_key(o):
+                return self._encode(
+                    str(o) if not isinstance(o, (str, int, float, bool)) else o
+                )
+
+            return {
+                safeify_non_standard_key(k): safeify_non_standard_key(v)
+                for k, v in obj.items()
+            }
+        else:
+            return obj
+
+    def encode(self, obj):
+        return super().encode(self._encode(obj))
 
 
 def set_logging_prefix(prefix: str):

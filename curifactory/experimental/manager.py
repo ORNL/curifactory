@@ -998,7 +998,14 @@ class Manager:
         # hash, _ = pipeline.compute_hash()
 
         cleaned_parameters = pipeline.parameters
-        cleaned_parameters_str = json.dumps(cleaned_parameters, default=repr)
+        try:
+            cleaned_parameters_str = json.dumps(cleaned_parameters, default=repr)
+        except TypeError:
+            cleaned_parameters_str = json.dumps(
+                cleaned_parameters,
+                default=repr,
+                cls=cf.utils.SafeSerializableDictionary,
+            )
         cleaned_parameters = json.loads(cleaned_parameters_str)
 
         self.logger.info(f"Pipeline run reference name is '{pipeline.reference}'")

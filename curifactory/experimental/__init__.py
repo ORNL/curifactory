@@ -64,8 +64,13 @@ def get_manager():
     return manager.Manager.get_manager()
 
 
-def global_config() -> dict[str, Any]:
-    return manager.Manager.get_manager().additional_configuration
+def global_config(key: str = None, default_value: str = None) -> dict[str, Any]:
+    config = manager.Manager.get_manager().additional_configuration
+    if key is None:
+        return config
+    if key not in config:
+        return default_value
+    return config[key]
 
 
 def get_output_path(output_artifact_index: int = 0) -> OutputArtifactPathResolve:
