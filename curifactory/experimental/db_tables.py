@@ -155,7 +155,9 @@ def intervention_update_incorrect_types(db):
 
 def get_schema_version(db) -> int:
     try:
-        schema_version = db.sql("SELECT MAX(schema_version) FROM cf_meta").fetchone()[0]
+        schema_version = (
+            db.sql("SELECT MAX(schema_version) FROM cf_meta").limit(1).fetchall()[0][0]
+        )
     except duckdb.CatalogException:
         schema_version = 1
     if schema_version is None:

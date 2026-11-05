@@ -595,7 +595,7 @@ class TrackingDBTableCacher(DBTableCacher):
         count_query = f"SELECT COUNT(*) FROM {self.get_table_name()} INNER JOIN _cftrack_{self.get_table_name()} ON {self.join_condition()}"
         deletion_query = f"DELETE FROM {self.get_table_name()} USING ({self.get_table_name()} INNER JOIN _cftrack_{self.get_table_name()} ON {self.join_condition()}) AS delete_ref WHERE {self.equals_condition('delete_ref')}"
         try:
-            self.cleared_rows = db.sql(count_query).fetchone()[0]
+            self.cleared_rows = db.sql(count_query).limit(1).fetchall()[0][0]
             cf.get_manager().logger.debug(
                 f"Clearing previous object with query: {deletion_query}"
             )

@@ -789,10 +789,14 @@ class Manager:
 
     def get_next_pipeline_run_number(self, pipeline: cf.Pipeline) -> int:
         with self.db_connection() as db:
-            num = db.sql(
-                "SELECT MAX(run_number) FROM cf_run WHERE pipeline_name = $pipelinename",
-                params=dict(pipelinename=pipeline.name),
-            ).fetchone()[0]
+            num = (
+                db.sql(
+                    "SELECT MAX(run_number) FROM cf_run WHERE pipeline_name = $pipelinename",
+                    params=dict(pipelinename=pipeline.name),
+                )
+                .limit(1)
+                .fetchall()[0][0]
+            )
             if num is None:
                 num = 0
             return num + 1
