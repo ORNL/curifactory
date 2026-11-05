@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [unreleased]
+## [0.20.6] - 2026-11-05
 
 ### Added
 
@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Cacher path override formatting not working in `curifactory.experimental`
 * Non-primitive dictionary keys in pipeline parameters breaking json
 serialization
+* Duckdb interface for >=2.0
 
 
 
