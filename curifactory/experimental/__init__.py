@@ -11,6 +11,7 @@ from curifactory.experimental import (  # pipeline,; stage,
     utils,
 )
 from curifactory.experimental.artifact import Artifact, ArtifactList, DBArtifact
+from curifactory.experimental.partial import Partial
 from curifactory.experimental.pipeline import Pipeline, PipelineFromRef, pipeline
 from curifactory.experimental.staging import (
     ConfigResolve,

@@ -5,8 +5,10 @@ occurs.
 """
 
 from __future__ import annotations
-from typing import Any
+
+import traceback
 from collections.abc import Iterator
+from typing import Any
 
 import curifactory.experimental as cf
 
@@ -69,7 +71,7 @@ class Partial:
         return self.compute.compute_hash()
 
     def init(self, default: Any = None) -> Any:
-        cf.get_manager().info(
+        cf.get_manager().logger.info(
             f"Initializing partial progress cacher '{self.name}' at {self.cacher.get_path()}"
         )
         # load logic for cacher, otherwise set obj to default
@@ -94,14 +96,14 @@ class Partial:
 
         self._iters_since_save += 1
         if self._iters_since_save >= self.save_every:
-            self.cacher.save(self.obj)
+            self._save()
             self._iters_since_save = 0
 
     def progress(
         self,
         internal_iterator: Iterator,
         retry: int = 0,
-        continue_on_errors: bool | list[type] = True,
+        continue_on_errors: bool | list[type] = False,
         save_every: int = 1,
     ) -> Iterator:
         """wrap iterator with this iterator!"""
@@ -110,12 +112,14 @@ class Partial:
         self.save_every = save_every
         self._iters_since_save = 0
         self.current_iterator = enumerate(internal_iterator)
-        return iter(self)  # TODO: can I just return self?
+        return self  # TODO: can I just return self?
 
     def __iter__(self):
         return self
 
     def __next__(self):
+        print("Inside next")
+        print(self.current_iterator)
         # TODO: check for completion of inner iterator
         determined_next_item = False
 
@@ -123,6 +127,8 @@ class Partial:
         # automatically raise out of this iterator correctly?
         while not determined_next_item:
             self.retrying = False
+            if self.current_index == -1:
+                self.current_index, self.current_item = next(self.current_iterator)
             # skip items we've already computed over successfully
             if self.current_index in self.successful_indices:
                 self.current_index, self.current_item = next(self.current_iterator)
@@ -144,15 +150,23 @@ class Partial:
                     self.current_index, self.current_item = next(self.current_iterator)
             else:
                 determined_next_item = True
+        print(self.current_index, self.current_item)
         return self.current_item
+
+    def _save(self):
+        self.cacher.extra_metadata["current_index"] = self.current_index
+        self.cacher.extra_metadata["successful_indices"] = self.successful_indices
+        self.cacher.extra_metadata["failures"] = self.failures
+        self.cacher.save(self.obj)
 
     def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(self, exc_type, exc_value, tb):
+        print("Inside exit")
         if exc_type is None:
             # indicating we've completed the loop successfully
-            self.cacher.save(self.obj)
+            self._save()
             cf.get_manager().logger.info(
                 f"Completed partial progress cacher '{self.name}'"
             )
@@ -162,21 +176,79 @@ class Partial:
                 raise Exception("Many exceptions")
         else:
             # an error happened!
+            print("An error did happen")
+            print(exc_type.__name__, exc_value, traceback.format_tb(tb))
             cf.get_manager().logger.error(
-                f"Error in iteration {self.current_index} of {self.name} partial - {self.exc_type}"
+                f"Error in iteration {self.current_index} of {self.name} partial - {exc_type.__name__}: {exc_value}"
             )
             if self.current_index not in self.failures:
                 self.failures[self.current_index] = []
             self.failures[self.current_index].append(
-                (str(exc_type), str(exc_value), str(traceback))
+                (str(exc_type), str(exc_value), str(tb))
             )
 
             if (
                 isinstance(self.continue_on_errors, bool) and self.continue_on_errors
-            ) or exc_type in self.continue_on_errors:
+            ) or (
+                isinstance(self.continue_on_errors, list)
+                and exc_type in self.continue_on_errors
+            ):
                 # log error, return None to continue along
+                print("We'll continue merrily along though, no concerns here!")
                 return True
             else:
                 # this is an error that's supposed to actually raise, so save stuff
                 # first
-                self.cacher.save(self.obj)
+                self._save()
+
+    def error_handler(self):
+        return SubErrorHandler(self)
+
+
+class SubErrorHandler:
+    def __init__(self, parent):
+        self.parent = parent
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, tb):
+        print("Inside sub exit")
+        if exc_type is None:
+            return True
+            # # indicating we've completed the loop successfully
+            # self._save()
+            # cf.get_manager().logger.info(f"Completed partial progress cacher '{self.name}'")
+            #
+            # # check if we're supposed to raise any previously raised errors
+            # if self.raise_at_completion and len(self.failures) > 0:
+            #     raise Exception("Many exceptions")
+        else:
+            # an error happened!
+            print("An error did happen")
+            print(exc_type.__name__, exc_value, traceback.format_tb(tb))
+            cf.get_manager().logger.error(
+                f"Error in iteration {self.parent.current_index} of {self.parent.name} partial - {exc_type.__name__}: {exc_value}"
+            )
+            if self.parent.current_index not in self.parent.failures:
+                self.parent.failures[self.parent.current_index] = []
+            self.parent.failures[self.parent.current_index].append(
+                (str(exc_type), str(exc_value), str(tb))
+            )
+
+            if (
+                isinstance(self.parent.continue_on_errors, bool)
+                and self.parent.continue_on_errors
+            ) or (
+                isinstance(self.parent.continue_on_errors, list)
+                and exc_type in self.parent.continue_on_errors
+            ):
+                # log error, return None to continue along
+                print("We'll continue merrily along though, no concerns here!")
+                return True
+            # else:
+            #     # this is an error that's supposed to actually raise, so save stuff
+            #     # first
+            #     self._save()
+            #
+            #
