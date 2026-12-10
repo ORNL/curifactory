@@ -1,0 +1,182 @@
+"""A pseudo-sub-stage artifact that allows caching progress within the stage.
+
+This allows for long-running loops to pick up where they leave off if an error
+occurs.
+"""
+
+from __future__ import annotations
+from typing import Any
+from collections.abc import Iterator
+
+import curifactory.experimental as cf
+
+
+class Partial:
+    def __init__(
+        self,
+        name: str,
+        cacher: cf.caching.Cacheable,
+        delete_after_stage: bool = True,
+        raise_at_completion: bool = True,
+    ):
+        self.name = name
+        self.cacher = cacher
+
+        self.retrying: bool = False
+        self.retry_count: int = -1
+
+        self.obj: Any = None
+
+        self.failures: dict = {}
+        self.successful_indices: list[int] = []
+        self.current_index: int = None
+        self.current_item: Any = None
+        self.current_iterator: Iterator = None
+
+        self._iters_since_save: int = 0
+        self.save_every: int = 1
+        self.retry: int = 0
+        self.continue_on_errors: bool | list[type] = True
+        """If False, or an exception type not within the list specified, immediately raise."""
+        # TODO: shouldn't be necessary, no reason to not just let user
+        # themselves wrap their iterator with tqdm, should still work the same
+        # self.use_tqdm: bool = True
+        # self.tqdm_args: dict = None
+
+        self.raise_at_completion: bool = raise_at_completion
+        """If any exceptions were raised inside the context manager, actually raise them at the end.
+        If set to False, continue execution regardless of errors."""
+        self.delete_after_stage: bool = delete_after_stage
+        """Remove cached data when stage is completed. In theory, if the stage has completed,
+        this partial cacher should no longer be necessary, so True by default."""
+
+        # used to "mimic" an artifact, only needed to shadow these for the
+        # cacher's sake.
+        manager = cf.get_manager()
+        self.context = manager.current_pipeline_run
+        self.compute = manager.current_stage
+        self.hash_str = self.compute.hash_str
+        self.db_id = None
+        self.computed = False
+
+        self.cacher.artifact = self
+        self.cacher.extra_metadata["current_index"] = -1
+        self.cacher.extra_metadata["successful_indices"] = self.successful_indices
+        self.cacher.extra_metadata["failures"] = self.failures
+
+    def compute_hash(self) -> tuple[str, dict[str, dict[str, Any]]]:
+        """Just mimic artifact's approach."""
+        return self.compute.compute_hash()
+
+    def init(self, default: Any = None) -> Any:
+        cf.get_manager().info(
+            f"Initializing partial progress cacher '{self.name}' at {self.cacher.get_path()}"
+        )
+        # load logic for cacher, otherwise set obj to default
+        if self.cacher.check():
+            self.obj = self.cacher.load()
+            self.successful_indices = self.cacher.extra_metadata["successful_indices"]
+            self.failures = self.cacher.extra_metadata["failures"]
+        else:
+            self.obj = default
+            self.successful_indices = []
+            self.failures = {}
+        self.current_index = -1
+        return self.obj
+
+    def update(self, obj: Any) -> None:
+        self.obj = obj
+        # TODO: check current_index vs save_every to determine whether to save
+        # or not
+
+        # (if we get to this point it's prob a success?)
+        self.successful_indices.append(self.current_index)
+
+        self._iters_since_save += 1
+        if self._iters_since_save >= self.save_every:
+            self.cacher.save(self.obj)
+            self._iters_since_save = 0
+
+    def progress(
+        self,
+        internal_iterator: Iterator,
+        retry: int = 0,
+        continue_on_errors: bool | list[type] = True,
+        save_every: int = 1,
+    ) -> Iterator:
+        """wrap iterator with this iterator!"""
+        self.retry = retry
+        self.continue_on_errors = continue_on_errors
+        self.save_every = save_every
+        self._iters_since_save = 0
+        self.current_iterator = enumerate(internal_iterator)
+        return iter(self)  # TODO: can I just return self?
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        # TODO: check for completion of inner iterator
+        determined_next_item = False
+
+        # in theory when we hit the end of the sub iterator that should
+        # automatically raise out of this iterator correctly?
+        while not determined_next_item:
+            self.retrying = False
+            # skip items we've already computed over successfully
+            if self.current_index in self.successful_indices:
+                self.current_index, self.current_item = next(self.current_iterator)
+            elif self.current_index in self.failures:
+                if self.retry > 0:
+                    # if we still have retries left, return previous
+                    # current_item again
+                    if self.retry_count < self.retry:
+                        self.retrying = True
+                        self.retry_count += 1
+                        determined_next_item = True
+                    elif self.retry_count >= self.retry:
+                        # if we have no more retries, just move on
+                        self.current_index, self.current_item = next(
+                            self.current_iterator
+                        )
+                        self.retry_count = 0
+                else:
+                    self.current_index, self.current_item = next(self.current_iterator)
+            else:
+                determined_next_item = True
+        return self.current_item
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is None:
+            # indicating we've completed the loop successfully
+            self.cacher.save(self.obj)
+            cf.get_manager().logger.info(
+                f"Completed partial progress cacher '{self.name}'"
+            )
+
+            # check if we're supposed to raise any previously raised errors
+            if self.raise_at_completion and len(self.failures) > 0:
+                raise Exception("Many exceptions")
+        else:
+            # an error happened!
+            cf.get_manager().logger.error(
+                f"Error in iteration {self.current_index} of {self.name} partial - {self.exc_type}"
+            )
+            if self.current_index not in self.failures:
+                self.failures[self.current_index] = []
+            self.failures[self.current_index].append(
+                (str(exc_type), str(exc_value), str(traceback))
+            )
+
+            if (
+                isinstance(self.continue_on_errors, bool) and self.continue_on_errors
+            ) or exc_type in self.continue_on_errors:
+                # log error, return None to continue along
+                return True
+            else:
+                # this is an error that's supposed to actually raise, so save stuff
+                # first
+                self.cacher.save(self.obj)

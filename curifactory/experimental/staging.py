@@ -208,6 +208,7 @@ class Stage:
         self.reportables_list: list[cf.reporting.Reportable] = []
         self._reportables: cf.artifact.StageReportables = None
         self._reportables_ready: bool = False
+        self._partials: list[cf.partial.Partial] = []
 
     def _find_context(self) -> cf.Pipeline:
         if len(cf.get_manager()._pipeline_defining_stack) > 0:

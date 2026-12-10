@@ -132,7 +132,10 @@ class Cacheable:
         else:
             suffix = self._resolve_suffix(self.artifact.name, suffix)
             name = self.artifact.name + suffix
-            hash, _ = self.artifact.compute_hash()
+            hash, _debug = self.artifact.compute_hash()
+            # print("====", name, "====")
+            # print(hash)
+            # print(json.dumps(_debug, indent=4))
             cache_path = cf.manager.Manager.get_manager().cache_path
             full_path = str(Path(cache_path) / f"{hash}_{name}")
             if not dry and full_path not in self.cache_paths:
@@ -145,7 +148,7 @@ class Cacheable:
             params_dict[param] = getattr(self, param)
         return params_dict
 
-    def check(self, silent: bool = False):
+    def check(self, silent: bool = False) -> bool:
         if not silent:
             cf.manager.Manager.get_manager().logger.debug(
                 f"Checking for cached {self.artifact.name} at '{self.get_path(dry=True)}'"
