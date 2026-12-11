@@ -25,11 +25,15 @@ class Partial:
         self.cacher = cacher
 
         self.retrying: bool = False
+        """An flag that your code can check for to change behavior on retries."""
         self.retry_count: int = -1
+        """Indicates the current retry counter for this iteration, you can use
+        this to change behavior."""
 
         self.obj: Any = None
 
         self.failures: dict = {}
+        self.archived_failures: dict = {}
         self.successful_indices: list[int] = []
         self.current_index: int = None
         self.current_item: Any = None
@@ -62,9 +66,16 @@ class Partial:
         self.computed = False
 
         self.cacher.artifact = self
-        self.cacher.extra_metadata["current_index"] = -1
-        self.cacher.extra_metadata["successful_indices"] = self.successful_indices
-        self.cacher.extra_metadata["failures"] = self.failures
+        # self.cacher.extra_metadata["is_partial"] = True
+        # self.cacher.extra_metadata["current_index"] = -1
+        # self.cacher.extra_metadata["successful_indices"] = self.successful_indices
+        # self.cacher.extra_metadata["failures"] = self.failures
+        # self.cacher.extra_metadata["failures"] = self.failures
+
+        # add this partial to the stage so it can delete at the end if
+        # appropriate
+        if self.compute is not None:
+            self.compute._partials.append(self)
 
     def compute_hash(self) -> tuple[str, dict[str, dict[str, Any]]]:
         """Just mimic artifact's approach."""
@@ -79,6 +90,23 @@ class Partial:
             self.obj = self.cacher.load()
             self.successful_indices = self.cacher.extra_metadata["successful_indices"]
             self.failures = self.cacher.extra_metadata["failures"]
+            self.archived_failures = self.cacher.extra_metadata["archived_failures"]
+
+            # any previous failures we add to archived failures so it's not
+            # automatically assumed to fail again (allow a form of retry on
+            # resume)
+            for key, value in self.failures.items():
+                if key in self.archived_failures:
+                    self.archived_failures[key].extend(value)
+                else:
+                    self.archived_failures[key] = value
+            # reset failures for this run
+            self.failures = {}
+            print(f"Restarting with initial object of {self.obj}")
+            print("Archived failures:")
+            print(self.archived_failures)
+            print(self.failures)
+
         else:
             self.obj = default
             self.successful_indices = []
@@ -93,6 +121,7 @@ class Partial:
 
         # (if we get to this point it's prob a success?)
         self.successful_indices.append(self.current_index)
+        # TODO: if this index _was_ in failures, move to archived_failures
 
         self._iters_since_save += 1
         if self._iters_since_save >= self.save_every:
@@ -154,9 +183,11 @@ class Partial:
         return self.current_item
 
     def _save(self):
+        self.cacher.extra_metadata["is_partial"] = True
         self.cacher.extra_metadata["current_index"] = self.current_index
         self.cacher.extra_metadata["successful_indices"] = self.successful_indices
         self.cacher.extra_metadata["failures"] = self.failures
+        self.cacher.extra_metadata["archived_failures"] = self.archived_failures
         self.cacher.save(self.obj)
 
     def __enter__(self):
@@ -182,9 +213,12 @@ class Partial:
                 f"Error in iteration {self.current_index} of {self.name} partial - {exc_type.__name__}: {exc_value}"
             )
             if self.current_index not in self.failures:
-                self.failures[self.current_index] = []
-            self.failures[self.current_index].append(
-                (str(exc_type), str(exc_value), str(tb))
+                # note that I'm converting the index to string because when you
+                # reload from json (the cacher metadata) they get converted to
+                # strings anyways, doesn't seem like you can have integer keys
+                self.failures[str(self.current_index)] = []
+            self.failures[str(self.current_index)].append(
+                [str(exc_type), str(exc_value), str(tb)]
             )
 
             if (
@@ -202,6 +236,8 @@ class Partial:
                 self._save()
 
     def error_handler(self):
+        # TODO: make a single instance and return, otherwise this runs every
+        # loop
         return SubErrorHandler(self)
 
 
