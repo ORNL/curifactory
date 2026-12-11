@@ -8,9 +8,20 @@ from __future__ import annotations
 
 import traceback
 from collections.abc import Iterator
+from types import TracebackType
 from typing import Any
 
 import curifactory.experimental as cf
+
+
+class PartialInnerError(Exception):
+    """When a partial is set to raise_at_completion and the inner iterator is making use
+    of the partial's error_handler, once the full process is complete any errors that were
+    raised during iteration will be pseudo re-raised by the outer context manager via this
+    ParitalInnerExceptions.
+    """
+
+    pass
 
 
 class Partial:
@@ -26,13 +37,16 @@ class Partial:
 
         self.retrying: bool = False
         """An flag that your code can check for to change behavior on retries."""
-        self.retry_count: int = -1
+        self.retry_count: int = 0
         """Indicates the current retry counter for this iteration, you can use
         this to change behavior."""
 
         self.obj: Any = None
 
         self.failures: dict = {}
+        self._failure_exceptions: list[Exception] = (
+            []
+        )  # this stores the actual exception classes/objects
         self.archived_failures: dict = {}
         self.successful_indices: list[int] = []
         self.current_index: int = None
@@ -41,13 +55,7 @@ class Partial:
 
         self._iters_since_save: int = 0
         self.save_every: int = 1
-        self.retry: int = 0
-        self.continue_on_errors: bool | list[type] = True
-        """If False, or an exception type not within the list specified, immediately raise."""
-        # TODO: shouldn't be necessary, no reason to not just let user
-        # themselves wrap their iterator with tqdm, should still work the same
-        # self.use_tqdm: bool = True
-        # self.tqdm_args: dict = None
+        self.retries: int = 0
 
         self.raise_at_completion: bool = raise_at_completion
         """If any exceptions were raised inside the context manager, actually raise them at the end.
@@ -77,6 +85,8 @@ class Partial:
         if self.compute is not None:
             self.compute._partials.append(self)
 
+        self.handler = SubErrorHandler(self)
+
     def compute_hash(self) -> tuple[str, dict[str, dict[str, Any]]]:
         """Just mimic artifact's approach."""
         return self.compute.compute_hash()
@@ -102,10 +112,6 @@ class Partial:
                     self.archived_failures[key] = value
             # reset failures for this run
             self.failures = {}
-            print(f"Restarting with initial object of {self.obj}")
-            print("Archived failures:")
-            print(self.archived_failures)
-            print(self.failures)
 
         else:
             self.obj = default
@@ -128,27 +134,17 @@ class Partial:
             self._save()
             self._iters_since_save = 0
 
-    def progress(
-        self,
-        internal_iterator: Iterator,
-        retry: int = 0,
-        continue_on_errors: bool | list[type] = False,
-        save_every: int = 1,
-    ) -> Iterator:
+    def progress(self, internal_iterator: Iterator, save_every: int = 1) -> Iterator:
         """wrap iterator with this iterator!"""
-        self.retry = retry
-        self.continue_on_errors = continue_on_errors
         self.save_every = save_every
         self._iters_since_save = 0
         self.current_iterator = enumerate(internal_iterator)
-        return self  # TODO: can I just return self?
+        return self
 
     def __iter__(self):
         return self
 
     def __next__(self):
-        print("Inside next")
-        print(self.current_iterator)
         # TODO: check for completion of inner iterator
         determined_next_item = False
 
@@ -161,15 +157,18 @@ class Partial:
             # skip items we've already computed over successfully
             if self.current_index in self.successful_indices:
                 self.current_index, self.current_item = next(self.current_iterator)
-            elif self.current_index in self.failures:
-                if self.retry > 0:
+            elif str(self.current_index) in self.failures:
+                if self.retries > 0:
                     # if we still have retries left, return previous
                     # current_item again
-                    if self.retry_count < self.retry:
+                    if self.retry_count < self.retries:
                         self.retrying = True
                         self.retry_count += 1
+                        cf.get_manager().logger.info(
+                            f"Partial {self.name} retrying iteration {self.current_index} ({self.retry_count} of {self.retries})"
+                        )
                         determined_next_item = True
-                    elif self.retry_count >= self.retry:
+                    elif self.retry_count >= self.retries:
                         # if we have no more retries, just move on
                         self.current_index, self.current_item = next(
                             self.current_iterator
@@ -179,7 +178,7 @@ class Partial:
                     self.current_index, self.current_item = next(self.current_iterator)
             else:
                 determined_next_item = True
-        print(self.current_index, self.current_item)
+        # print(self.current_index, self.current_item, self.retries, self.retrying, self.retry_count)
         return self.current_item
 
     def _save(self):
@@ -193,8 +192,8 @@ class Partial:
     def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, tb):
-        print("Inside exit")
+    def __exit__(self, exc_type: type, exc_value: Exception, tb: TracebackType):
+        # TODO: this exit shouldn't care about continue_on_errors
         if exc_type is None:
             # indicating we've completed the loop successfully
             self._save()
@@ -204,87 +203,98 @@ class Partial:
 
             # check if we're supposed to raise any previously raised errors
             if self.raise_at_completion and len(self.failures) > 0:
-                raise Exception("Many exceptions")
+                raise ExceptionGroup(
+                    f"Partial '{self.name}' inner errors", self._failure_exceptions
+                )
         else:
             # an error happened!
-            print("An error did happen")
-            print(exc_type.__name__, exc_value, traceback.format_tb(tb))
             cf.get_manager().logger.error(
-                f"Error in iteration {self.current_index} of {self.name} partial - {exc_type.__name__}: {exc_value}"
+                f"Error computing partial {self.name} in iteration {self.current_index} - {exc_type.__name__}: {exc_value}"
             )
-            if self.current_index not in self.failures:
-                # note that I'm converting the index to string because when you
-                # reload from json (the cacher metadata) they get converted to
-                # strings anyways, doesn't seem like you can have integer keys
+            # note that I'm converting the index to string because when you
+            # reload from json (the cacher metadata) they get converted to
+            # strings anyways, doesn't seem like you can have integer keys
+            if str(self.current_index) not in self.failures:
                 self.failures[str(self.current_index)] = []
+            # TODO: I bet this is adding the error twice if you're also using
+            # the suberrorhandler
             self.failures[str(self.current_index)].append(
-                [str(exc_type), str(exc_value), str(tb)]
+                [str(exc_type.__name__), str(exc_value), traceback.format_tb(tb)]
+            )
+            self._save()
+
+            self._failure_exceptions.append(exc_value)
+            raise ExceptionGroup(
+                f"Partial '{self.name}' inner errors", self._failure_exceptions
             )
 
-            if (
-                isinstance(self.continue_on_errors, bool) and self.continue_on_errors
-            ) or (
-                isinstance(self.continue_on_errors, list)
-                and exc_type in self.continue_on_errors
-            ):
-                # log error, return None to continue along
-                print("We'll continue merrily along though, no concerns here!")
-                return True
-            else:
-                # this is an error that's supposed to actually raise, so save stuff
-                # first
-                self._save()
+    def error_handler(
+        self, retries: int = 0, continue_on_errors: bool | list[type] = False
+    ):
+        self.retries = retries
+        self.handler.continue_on_errors = continue_on_errors
 
-    def error_handler(self):
-        # TODO: make a single instance and return, otherwise this runs every
-        # loop
-        return SubErrorHandler(self)
+        # so if continue_on_errors is True and raise_at_completion is False, the
+        # code _will_ entirely suppress errors.
+
+        return self.handler
 
 
 class SubErrorHandler:
+    """This class gets used for collecting/continuing on from inner iteration errors, as
+    well as _enabling_ retries."""
+
     def __init__(self, parent):
         self.parent = parent
+        self.continue_on_errors: bool | list[type] = True
+        """If False, or an exception type not within the list specified, immediately raise."""
 
     def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, tb):
-        print("Inside sub exit")
+    def __exit__(self, exc_type: type, exc_value: Exception, tb: TracebackType):
+
+        # TODO: logic comparing continue_on_errors and retries
+
         if exc_type is None:
+            # no errors, continue as usual
             return True
-            # # indicating we've completed the loop successfully
-            # self._save()
-            # cf.get_manager().logger.info(f"Completed partial progress cacher '{self.name}'")
-            #
-            # # check if we're supposed to raise any previously raised errors
-            # if self.raise_at_completion and len(self.failures) > 0:
-            #     raise Exception("Many exceptions")
         else:
-            # an error happened!
-            print("An error did happen")
-            print(exc_type.__name__, exc_value, traceback.format_tb(tb))
+
+            # first record the error
+            self.parent._failure_exceptions.append(exc_value)
             cf.get_manager().logger.error(
                 f"Error in iteration {self.parent.current_index} of {self.parent.name} partial - {exc_type.__name__}: {exc_value}"
             )
-            if self.parent.current_index not in self.parent.failures:
-                self.parent.failures[self.parent.current_index] = []
-            self.parent.failures[self.parent.current_index].append(
-                (str(exc_type), str(exc_value), str(tb))
+            # note that I'm converting the index to string because when you
+            # reload from json (the cacher metadata) they get converted to
+            # strings anyways, doesn't seem like you can have integer keys
+            if str(self.parent.current_index) not in self.parent.failures:
+                self.parent.failures[str(self.parent.current_index)] = []
+            self.parent.failures[str(self.parent.current_index)].append(
+                [str(exc_type.__name__), str(exc_value), traceback.format_tb(tb)]
             )
 
+            # we suppress the error under two conditions:
+            # 1. continue_on_errors is true and/or includes the exception type
+            #   (user wants to either go through all iterations caching as much
+            #   data as possible before raising on outer context manager
+            #   completion, or missing data simply not mattering and continuing)
+            # 2. retries is > 0 and retry_count < retries
+            #   (user wants to retry first instead of simply exiting on first
+            #   error)
             if (
-                isinstance(self.parent.continue_on_errors, bool)
-                and self.parent.continue_on_errors
-            ) or (
-                isinstance(self.parent.continue_on_errors, list)
-                and exc_type in self.parent.continue_on_errors
+                (isinstance(self.continue_on_errors, bool) and self.continue_on_errors)
+                or (
+                    isinstance(self.continue_on_errors, list)
+                    and exc_type in self.continue_on_errors
+                )
+                or (
+                    self.parent.retries > 0
+                    and self.parent.retry_count < self.parent.retries
+                )
             ):
-                # log error, return None to continue along
-                print("We'll continue merrily along though, no concerns here!")
                 return True
-            # else:
-            #     # this is an error that's supposed to actually raise, so save stuff
-            #     # first
-            #     self._save()
-            #
-            #
+
+            # otherwise, we let the error propagate upwards to the outer context
+            # manager (it should handle saving and being graceful and all)
