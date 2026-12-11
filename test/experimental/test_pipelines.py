@@ -413,3 +413,9 @@ def test_cacher_load_stage(test_manager):
     s = simply_load()
     s.run()
     assert s.artifacts.thing[0] == dict(hello="world")
+
+
+def test_reference_to_pipeline_of_pipelines_includes_all_arts(test_manager):
+    """Loading a pipeline by reference, that involves other pipelines, should correctly
+    allow access to _all_ artifacts.
+    """

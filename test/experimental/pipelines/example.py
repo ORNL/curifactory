@@ -88,3 +88,10 @@ def db_pipeline(db_path: str):
     a_db = db_a_thing(db, a)
 
     return a_db
+
+
+@pipeline
+def pipeline_of_pipelines(prev_pipeline: add_things, final_num: int):
+    prev_out = prev_pipeline.outputs
+    final_out = get_thing2(prev_out, final_num)
+    return final_out
