@@ -896,6 +896,13 @@ class Stage:
             function_outputs = self.function(*passed_args, **passed_kwargs)
             exec_time_end = time.perf_counter()
             exec_time = exec_time_end - exec_time_start
+
+            # clear out any partials as needed
+            for partial in self._partials:
+                if partial.delete_after_stage:
+                    partial.cacher.clear()
+                    partial.obj = None
+
             manager.current_stage = None
 
             post_mem_usage = psutil.Process().memory_info().rss

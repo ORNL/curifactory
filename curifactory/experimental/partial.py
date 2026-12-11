@@ -14,16 +14,6 @@ from typing import Any
 import curifactory.experimental as cf
 
 
-class PartialInnerError(Exception):
-    """When a partial is set to raise_at_completion and the inner iterator is making use
-    of the partial's error_handler, once the full process is complete any errors that were
-    raised during iteration will be pseudo re-raised by the outer context manager via this
-    ParitalInnerExceptions.
-    """
-
-    pass
-
-
 class Partial:
     def __init__(
         self,
@@ -101,6 +91,8 @@ class Partial:
             self.successful_indices = self.cacher.extra_metadata["successful_indices"]
             self.failures = self.cacher.extra_metadata["failures"]
             self.archived_failures = self.cacher.extra_metadata["archived_failures"]
+            # TODO: we could solve failures having string indices by converting
+            # here, rather than converting indices to strings everywhere else.
 
             # any previous failures we add to archived failures so it's not
             # automatically assumed to fail again (allow a form of retry on
@@ -193,7 +185,6 @@ class Partial:
         return self
 
     def __exit__(self, exc_type: type, exc_value: Exception, tb: TracebackType):
-        # TODO: this exit shouldn't care about continue_on_errors
         if exc_type is None:
             # indicating we've completed the loop successfully
             self._save()
@@ -230,7 +221,40 @@ class Partial:
 
     def error_handler(
         self, retries: int = 0, continue_on_errors: bool | list[type] = False
-    ):
+    ) -> SubErrorHandler:
+        """Get a context manager that gracefully handles/continues on from errors.
+
+        This context manager is meant to be used on the inner loop portion of the
+        ``progress`` iterator.
+
+        Example:
+            .. code-block:: python
+
+            for thing in my_partial.progress(things):
+                with my_partial.error_handler(retries=2, continue_on_errors=[requests.exceptions.HTTPError]):
+                    # internal loop iteration that might break
+                    ...
+                    my_partial.update(...)
+
+        Args:
+            retries (int): The number of times to re-run the same iteration
+                through the internal loop if it errors. The default of ``0`` won't
+                retry at all.
+            continue_on_errors (bool | list[type]): Whether (or specific set of
+                exception types) to ignore exceptions raised in the wrapped code.
+                Exceptions get logged to the Partial's ``failures`` attribute, and if
+                the Partial's ``raise_at_completion`` is ``True`` (the default), those
+                exceptions will be raised at the very end, after all iterations have
+                completed. This is useful for trying to cache as many successful
+                iterations as possible. Retries, if nonzero, will still be conducted
+                regardless of whether this is set or not. If ``False``, as soon as any
+                retries (if applicable) complete and still fail, the context manager
+                will immediately exit/raise the error.
+
+        NOTE: if ``continue_on_errors`` is ``True`` and Partial's ``raise_at_completion``
+        is ``False``, errors are entirely suppressed and the pipeline will continue to execute
+        with incomplete data.
+        """
         self.retries = retries
         self.handler.continue_on_errors = continue_on_errors
 
