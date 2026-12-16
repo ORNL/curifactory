@@ -1112,6 +1112,12 @@ class Manager:
             )
 
     def export_run(self, reference: str, target_loc: str):
+        # TODO: need to load through pipelinefromref first so we can actually
+        # get the entire artifact list
+        ref_pipeline = cf.PipelineFromRef(reference)
+
+        # TODO: copy all cached files as long as wasn't a manual path override
+
         with self.db_connection() as db:
             db.execute(f"""ATTACH '{target_loc}/export_store.db' as external""")
             cf.db_tables.ensure_tables(db, "external.")

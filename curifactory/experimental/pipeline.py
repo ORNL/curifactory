@@ -1079,7 +1079,6 @@ class PipelineFromRef(Pipeline):
         self.host = pipeline_row.hostname
 
     def define(self):
-
         # make these here and pass into load_from_uuid so we can share them
         # across loading all artifacts/stages and not need to rely on the
         # consolidation step to fix duplicates
@@ -1087,46 +1086,16 @@ class PipelineFromRef(Pipeline):
         building_artifacts = {}
 
         artifact_list = []
-        for index, artifact_row in self.artifact_rows.iterrows():
+        for _, artifact_row in self.artifact_rows.iterrows():
             artifact = cf.artifact.Artifact.load_from_uuid(
                 artifact_row.id, building_stages, building_artifacts
             )
             artifact_list.append(artifact)
-
-        # get the outputs if relevant?
-        # outputs = None
-        # print("Checking for outputs")
-        # for artifact in artifact_list:
-        #     print(artifact)
-        #     if artifact.name == "outputs" and artifact.compute in self.leaf_stages:
-        #         outputs = artifact
-        #         break
-        #
-        # return outputs
 
         if self.target_artifact_row is not None:
             target_artifact = cf.artifact.Artifact.load_from_uuid(
                 self.target_artifact_row.id, building_stages, building_artifacts
             )
             outputs = target_artifact
-
-            pipeline_outputs = cf.artifact.ArtifactList("outputs")
-
-            if type(outputs) is tuple:
-                for output in outputs:
-                    if isinstance(output, dict):
-                        for key, value in output.items():
-                            setattr(pipeline, key, value)
-                    # elif isinstance(output, cf.artifact.ArtifactList):
-                    #     for sub_output in output:
-                    #         pipeline_outputs.append(sub_output)
-                    else:
-                        pipeline_outputs.append(output)
-            else:
-                pipeline_outputs.append(outputs)
-
-            # flatten if single object
-            if len(pipeline_outputs) == 1:
-                pipeline_outputs = pipeline_outputs[0]
-            return pipeline_outputs
+            return outputs
         return None
