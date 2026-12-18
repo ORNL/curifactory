@@ -1,9 +1,14 @@
 from pathlib import Path
-from test.experimental.pipelines.example import add_things, run_w_stage_depends
+from test.experimental.pipelines.example import (
+    add_things,
+    add_thingsc,
+    pipeline_of_arts_from_pipelines,
+    run_w_stage_depends,
+)
 
 from curifactory.experimental.artifact import Artifact
 from curifactory.experimental.caching import JsonCacher
-from curifactory.experimental.pipeline import pipeline
+from curifactory.experimental.pipeline import PipelineFromRef, pipeline
 from curifactory.experimental.staging import stage
 
 
@@ -415,7 +420,23 @@ def test_cacher_load_stage(test_manager):
     assert s.artifacts.thing[0] == dict(hello="world")
 
 
+def test_reference_to_pipeline_of_pipelines_includes_all_references(test_manager):
+    """Loading a pipeline by reference, that involves other pipelines, should correctly
+    find previous references of relevant cached artifacts"""
+    p1 = add_thingsc("test1", 4, 5)
+    p2 = pipeline_of_arts_from_pipelines("test2", p1.artifacts.thing2[0], 3)
+    p1.run()
+    p2.run()
+
+    assert len(p1.references) == 1
+    assert len(p2.references) == 2
+
+    p3 = PipelineFromRef(p2.reference)
+    assert len(p3.references) == 2
+
+
 def test_reference_to_pipeline_of_pipelines_includes_all_arts(test_manager):
     """Loading a pipeline by reference, that involves other pipelines, should correctly
     allow access to _all_ artifacts.
     """
+    pass

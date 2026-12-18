@@ -95,3 +95,9 @@ def pipeline_of_pipelines(prev_pipeline: add_things, final_num: int):
     prev_out = prev_pipeline.outputs
     final_out = get_thing2(prev_out, final_num)
     return final_out
+
+
+@pipeline
+def pipeline_of_arts_from_pipelines(prev_artifact: Artifact, final_num: int):
+    final_out = get_thing2(prev_artifact, final_num)
+    return final_out

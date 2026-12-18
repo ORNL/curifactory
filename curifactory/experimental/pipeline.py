@@ -123,6 +123,28 @@ class Pipeline:
                         value[key] = value_j.copy()
 
     @property
+    def references(self) -> list[str]:
+        """Assuming this pipeline was run, and has a reference, get a list of all involved references.
+
+        For example, if this pipeline run loaded in cached artifacts from a different run, that different run's reference will be included in this one.
+        """
+
+        if self.reference is None:
+            return []
+
+        with cf.get_manager().db_connection() as db:
+            df = db.sql(
+                """
+                SELECT DISTINCT cf_run.reference AS reference FROM cf_run_artifact
+                JOIN cf_artifact ON cf_run_artifact.artifact_id = cf_artifact.id
+                JOIN cf_run ON cf_artifact.run_id = cf_run.id
+                WHERE cf_run_artifact.run_id = $this_run_id
+            """,
+                params=dict(this_run_id=self.db_id),
+            ).df()
+        return df.reference.tolist()
+
+    @property
     def artifacts(self):
         # TODO: may need to base this on _all_ artifacts, not just outputs
         # print("GETTING PIPELINE ARTIFACTS")
