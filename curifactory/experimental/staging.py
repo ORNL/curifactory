@@ -938,6 +938,7 @@ class Stage:
                         art.computed = True
                         art.obj = function_outputs[index]
                         manager.record_artifact(art)
+                        manager.record_artifact_used_in_run(art.db_id)
                         if art.cacher is not None:
                             art.cacher.save(art.obj)
                     returns = self.outputs
@@ -946,6 +947,7 @@ class Stage:
                 art.computed = True
                 art.obj = function_outputs
                 manager.record_artifact(art)
+                manager.record_artifact_used_in_run(art.db_id)
                 if art.cacher is not None:
                     art.cacher.save(art.obj)
                 returns = art
@@ -957,6 +959,7 @@ class Stage:
                 reportables_artifact = self.reportables
                 reportables_artifact.computed = True
                 manager.record_artifact(reportables_artifact)
+                manager.record_artifact_used_in_run(art.db_id)
                 reportables_artifact.cacher.save(reportables_artifact.obj)
 
             if caching_necessary:
@@ -976,6 +979,7 @@ class Stage:
                 )
 
             manager.record_stage_completion(self)
+            manager.record_stage_used_in_run(self.db_id)
             manager.logger.info(
                 f"##### Completed stage {self.contextualized_name} #####"
             )

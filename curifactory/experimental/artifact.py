@@ -306,6 +306,7 @@ class Artifact:
                 cf.get_manager().logger.debug("\tChecking cacher")
                 if self.cacher.check():
                     self.obj = self.cacher.load()
+                    cf.get_manager().record_artifact_used_in_run(self.db_id)
                     # TODO: metadata stuff
                     return self.obj
                 cf.get_manager().logger.debug("\tNot found in cache")

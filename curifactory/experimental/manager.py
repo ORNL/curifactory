@@ -813,6 +813,83 @@ class Manager:
             return display_str[:100]
         return display_str
 
+    def record_artifact_used_in_run(self, artifact_id: UUID):
+        """Fills the cf_run_artifact table"""
+        if not self.currently_recording:
+            return
+
+        run_id = self.current_pipeline_run.db_id
+        with self.db_connection() as db:
+            exists = (
+                db.sql(
+                    "SELECT COUNT(1) FROM cf_run_artifact WHERE run_id = $run_id AND artifact_id = $artifact_id",
+                    params=dict(artifact_id=artifact_id, run_id=run_id),
+                ).fetchall()[0][0]
+                == 1
+            )
+
+            if not exists:
+                db.execute(
+                    """
+                        INSERT INTO cf_run_artifact (
+                            run_id,
+                            artifact_id
+                        )
+                        VALUES (?, ?)
+                    """,
+                    [run_id, artifact_id],
+                )
+
+            stage_id = (
+                db.sql(
+                    "SELECT stage_id FROM cf_artifact WHERE ID = $artifact_id",
+                    params=dict(artifact_id=artifact_id),
+                )
+                .limit(1)
+                .fetchall()[0][0]
+            )
+
+        # get it's stage id
+        self.record_stage_used_in_run(stage_id)
+
+    def record_stage_used_in_run(self, stage_id: UUID):
+        """Fills the cf_run_stage table"""
+        if not self.currently_recording:
+            return
+
+        run_id = self.current_pipeline_run.db_id
+        with self.db_connection() as db:
+            exists = (
+                db.sql(
+                    "SELECT COUNT(1) FROM cf_run_stage WHERE run_id = $run_id AND stage_id = $stage_id",
+                    params=dict(stage_id=stage_id, run_id=run_id),
+                ).fetchall()[0][0]
+                == 1
+            )
+
+            if not exists:
+                db.execute(
+                    """
+                        INSERT INTO cf_run_stage (
+                            run_id,
+                            stage_id
+                        )
+                        VALUES (?, ?)
+                    """,
+                    [run_id, stage_id],
+                )
+
+            stage_dep_df = db.sql(
+                "SELECT * FROM cf_stage_input WHERE stage_id = $stage_id",
+                params=dict(stage_id=stage_id),
+            ).df()
+
+        for _, row in stage_dep_df.iterrows():
+            if pd.isna(row.stage_dependency_id):
+                self.record_artifact_used_in_run(row.artifact_id)
+            elif pd.isna(row.artifact_id):
+                self.record_stage_used_in_run(row.stage_dependency_id)
+
     def record_artifact(self, artifact: cf.Artifact):
         if not self.currently_recording:
             return
@@ -1114,7 +1191,7 @@ class Manager:
     def export_run(self, reference: str, target_loc: str):
         # TODO: need to load through pipelinefromref first so we can actually
         # get the entire artifact list
-        ref_pipeline = cf.PipelineFromRef(reference)
+        # ref_pipeline = cf.PipelineFromRef(reference)
 
         # TODO: copy all cached files as long as wasn't a manual path override
 
