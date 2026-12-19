@@ -132,6 +132,7 @@ class Pipeline:
         if self.reference is None:
             return []
 
+        # TODO: isn't there an unnecessary extra join?
         with cf.get_manager().db_connection() as db:
             df = db.sql(
                 """

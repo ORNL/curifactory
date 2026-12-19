@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import pickle
+import shutil
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -29,6 +30,9 @@ class Cacheable:
         """When True, after the object is saved it is replaced with
         the string path it was saved at. Similarly, when load is called,
         the path gets returned."""
+
+        self.cache_path: str = None
+        """The base path used, helpful for copying/transferring to new caches."""
 
         self.cache_paths: list = []
         # self.cache_path: str = None
@@ -102,7 +106,8 @@ class Cacheable:
 
     def get_path(self, suffix=None, dry=False) -> str:
         """When dry is false don't add the resulting path to the cacher's list
-        of tracked paths, (e.g. if this is just being used in a print statement.)"""
+        of tracked paths, (e.g. if this is just being used in a print statement.)
+        """
         if self.path_override is not None:
             path = self.path_override
 
@@ -136,8 +141,9 @@ class Cacheable:
             # print("====", name, "====")
             # print(hash)
             # print(json.dumps(_debug, indent=4))
-            cache_path = cf.manager.Manager.get_manager().cache_path
-            full_path = str(Path(cache_path) / f"{hash}_{name}")
+            if self.cache_path is None:
+                self.cache_path = cf.get_manager().cache_path
+            full_path = str(Path(self.cache_path) / f"{hash}_{name}")
             if not dry and full_path not in self.cache_paths:
                 self.cache_paths.append(full_path)
             return full_path
@@ -158,6 +164,36 @@ class Cacheable:
             cf.get_manager().logger.debug(f"Found {self.get_path(dry=True)}")
         return exists
 
+    def copy(self, target_dir: str):
+        if not self.check(silent=True):
+            cf.get_manager().logger.error(
+                "Cannot copy {self.artifact.name}, not found in cache"
+            )
+            # TODO: should this raise an error?
+            return
+        cf.get_manager().logger.info(f"Copying {self.artifact.name} to '{target_dir}'")
+        self.load_metadata()
+        # TODO: will need to also _modify_ all paths
+        for path in self.cache_paths:
+            pass
+        self.copy_obj(target_dir)
+        self.cache_path = target_dir
+        self.save_metadata()
+
+    def copy_obj(self, target_dir: str):
+        # TODO: this doesn't handle path overrides. Ability to specify on
+        # artifact that it shouldn't be copyable? (e.g. too large etc.)
+        new_paths = []
+        for path in self.cache_paths:
+            if path.startswith(self.cache_path):
+                raw_path = path[len(self.cache_path) + 1 :]  # + 1 for trailing /
+                new_path = str(Path(target_dir) / raw_path)
+                if os.path.isdir(path):
+                    shutil.copytree(path, new_path)
+                else:
+                    shutil.copy2(path, new_path)
+        self.cache_paths = new_paths
+
     def save_obj(self, obj):
         pass
 
@@ -168,9 +204,10 @@ class Cacheable:
         )
         metadata = dict(
             # cf_version=
-            cacher_type=str(type(self)),
+            cacher_type=type(self).__name__,
             cacher_extra_metadata=self.extra_metadata,
             cacher_params=self.get_params(),
+            cache_path=self.cache_path,
             artifact_id=self.artifact.db_id,
             artifact_hash=self.artifact.hash_str,
             paths=self.cache_paths,

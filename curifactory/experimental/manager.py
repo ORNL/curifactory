@@ -1188,15 +1188,10 @@ class Manager:
                 ),
             )
 
-    def export_run(self, reference: str, target_loc: str):
-        # TODO: need to load through pipelinefromref first so we can actually
-        # get the entire artifact list
-        # ref_pipeline = cf.PipelineFromRef(reference)
-
-        # TODO: copy all cached files as long as wasn't a manual path override
-
+    def _export_reference_db_rows(self, reference: str, target_db_path: str):
+        # TODO: don't duplicate rows, check on each one of these, see notes
         with self.db_connection() as db:
-            db.execute(f"""ATTACH '{target_loc}/export_store.db' as external""")
+            db.execute(f"""ATTACH '{target_db_path}' as external""")
             cf.db_tables.ensure_tables(db, "external.")
             db.execute(
                 f"""
@@ -1230,7 +1225,60 @@ class Manager:
                     WHERE cf_run.reference = '{reference}'
             """
             )
+            db.execute(
+                f"""
+                INSERT INTO external.cf_stage_input
+                    SELECT cf_stage_input.* FROM cf_stage_input
+                    JOIN cf_stage ON cf_stage_input.stage_id = cf_stage.id
+                    JOIN cf_run ON cf_stage.run_id = cf_run.id
+                    WHERE cf_run.reference = '{reference}'
+            """
+            )
+            db.execute(
+                f"""
+                INSERT INTO external.cf_run_artifact
+                    SELECT cf_run_artifact.* FROM cf_run_artifact
+                    JOIN cf_artifact ON cf_run_artifact.artifact_id = cf_artifact.id
+                    JOIN cf_run ON cf_artifact.run_id = cf_run.id
+                    WHERE cf_run.reference = '{reference}'
+            """
+            )
+            db.execute(
+                f"""
+                INSERT INTO external.cf_run_stage
+                    SELECT cf_run_stage.* FROM cf_run_stage
+                    JOIN cf_stage ON cf_run_stage.stage_id = cf_stage.id
+                    JOIN cf_run ON cf_stage.run_id = cf_run.id
+                    WHERE cf_run.reference = '{reference}'
+            """
+            )
             db.execute("""DETACH external""")
+
+    def export_run(self, reference: str, target_loc: str):
+        export_path = Path(target_loc) / reference
+        export_path.mkdir(exist_ok=True)
+
+        ref_pipeline = cf.PipelineFromRef(reference)
+        for involved_ref in ref_pipeline.references:
+            self._export_reference_db_rows(
+                involved_ref, f"{export_path}/export_store.db"
+            )
+
+        cache_path = export_path / "cache"
+        cache_path.mkdir(exist_ok=True)
+
+        # copy all cached files as long as wasn't a manual path override
+        # TODO: may need to check cacher db_id with what's expected from
+        # references above?
+        for artifact in ref_pipeline:
+            if artifact.cacher is not None and artifact.cacher.check(silent=True):
+                artifact.cacher.copy(str(cache_path))
+
+        # copy log if feasible
+
+        # copy report if feasible
+
+        # TODO: dump env information like requirements etc??
 
     def import_run(self, run_loc: str):
         pass
@@ -1239,6 +1287,7 @@ class Manager:
         pass
 
     def import_db(self, import_db_path: str):
+        # TODO: only insert if not exists, check notes
         with self.db_connection() as db:
             db.execute(f"""ATTACH '{import_db_path}' as external""")
             db.execute("""INSERT INTO cf_run FROM external.cf_run""")
