@@ -331,6 +331,12 @@ def cmd_db(parsed, parser, db_parser):
                             print(f"Missing column {error[0]}")
                         elif error[1] == "type_mismatch":
                             print(f"Column {error[0]} has incorrect type: {error[2]}")
+                        elif error[1] == "missing primary key":
+                            print(f"Column {error[0]} is supposed to be a primary key")
+                        elif error[1] == "extra primary key":
+                            print(
+                                f"Column {error[0]} is not supposed to be a primary key"
+                            )
                 exit(1)
     elif parsed.sub_command == "migrate":
         manager.init_root_logging()

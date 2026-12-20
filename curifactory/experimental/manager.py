@@ -1190,6 +1190,9 @@ class Manager:
 
     def _export_reference_db_rows(self, reference: str, target_db_path: str):
         # TODO: don't duplicate rows, check on each one of these, see notes
+        # https://stackoverflow.com/questions/26303247/sql-insert-only-new-records
+        # TODO: alternatively make it so there's _actually_ primary keys
+        # involved?
         with self.db_connection() as db:
             db.execute(f"""ATTACH '{target_db_path}' as external""")
             cf.db_tables.ensure_tables(db, "external.")
@@ -1198,6 +1201,12 @@ class Manager:
                 INSERT INTO external.cf_run
                     SELECT * FROM cf_run
                     WHERE cf_run.reference = '{reference}'
+
+                    AND NOT EXISTS
+                    (
+                        SELECT * FROM external.cf_run
+                        WHERE external.cf_run.reference = cf_run.reference
+                    )
             """
             )
             db.execute(

@@ -4,7 +4,7 @@ import duckdb
 
 import curifactory.experimental as cf
 
-SCHEMA_VERSION = 20260918
+SCHEMA_VERSION = 20261220
 
 SCHEMAS = {
     "cf_run": [
@@ -32,6 +32,7 @@ SCHEMAS = {
         "git_diff VARCHAR",
         "cli VARCHAR",
         "global_config JSON",
+        "PRIMARY KEY (id)",
     ],
     "cf_stage": [
         "id UUID",
@@ -44,6 +45,7 @@ SCHEMAS = {
         "hash_details VARCHAR",
         "func_module VARCHAR",
         "docstring VARCHAR",
+        "PRIMARY KEY (id)",
     ],
     "cf_artifact": [
         "id UUID",
@@ -60,10 +62,12 @@ SCHEMAS = {
         "extra_metadata JSON",
         "repr VARCHAR",
         "is_list BOOLEAN",
+        "PRIMARY KEY (id)",
     ],
     "cf_run_stage": [
         "run_id UUID",
         "stage_id UUID",
+        "PRIMARY KEY (run_id, stage_id)",
     ],
     "cf_stage_input": [
         "stage_id UUID",
@@ -71,10 +75,12 @@ SCHEMAS = {
         "arg_index INTEGER",
         "arg_name VARCHAR",
         "stage_dependency_id UUID",
+        "PRIMARY KEY (stage_id, artifact_id)",
     ],
     "cf_run_artifact": [
         "run_id UUID",
         "artifact_id UUID",
+        "PRIMARY KEY (run_id, artifact_id)",
     ],
     "cf_meta": ["schema_version INTEGER"],
 }
@@ -99,28 +105,49 @@ def verify_schemas(db):
     errors = {}
     for table, cols in SCHEMAS.items():
         existing_cols = (
-            db.sql(f"SELECT column_name, column_type FROM (DESCRIBE {table})").df()
+            db.sql(f"SELECT column_name, column_type, key FROM (DESCRIBE {table})").df()
             # .column_name.values
         )
         existing_col_names = existing_cols.column_name.tolist()
         existing_col_types = existing_cols.column_type.tolist()
         for col in cols:
-            col_name = col[: col.index(" ")]
-            col_type = col[col.index(" ") + 1 :]
-            if col_name not in existing_col_names:
-                if table not in errors:
-                    errors[table] = []
-                errors[table].append((col_name, "missing"))
-                broken = True
+            if col.startswith("PRIMARY KEY"):
+                schema_keys_str = col[col.index("(") + 1 : col.index(")")]
+                schema_keys = [key.strip() for key in schema_keys_str.split(",")]
+                for key in schema_keys:
+                    rows = existing_cols[existing_cols.column_name == key]
+                    if len(rows) > 0 and rows["key"].tolist()[0] != "PRI":
+                        if table not in errors:
+                            errors[table] = []
+                        errors[table].append((key, "missing primary key"))
+                        broken = True
+                for name in existing_cols[
+                    existing_cols.key == "PRI"
+                ].column_name.tolist():
+                    if name not in schema_keys:
+                        if table not in errors:
+                            errors[table] = []
+                        errors[table].append((name, "extra primary key"))
+                        broken = True
             else:
-                current_type = existing_col_types[existing_col_names.index(col_name)]
-                if col_type != current_type:
+                col_name = col[: col.index(" ")]
+                col_type = col[col.index(" ") + 1 :]
+                if col_name not in existing_col_names:
                     if table not in errors:
                         errors[table] = []
-                    errors[table].append(
-                        (col_name, "type_mismatch", f"{current_type}!={col_type}")
-                    )
+                    errors[table].append((col_name, "missing"))
                     broken = True
+                else:
+                    current_type = existing_col_types[
+                        existing_col_names.index(col_name)
+                    ]
+                    if col_type != current_type:
+                        if table not in errors:
+                            errors[table] = []
+                        errors[table].append(
+                            (col_name, "type_mismatch", f"{current_type}!={col_type}")
+                        )
+                        broken = True
     return broken, errors
 
 
@@ -151,6 +178,9 @@ def intervention_update_incorrect_types(db):
                 target_type = type_switcher[type_switcher.index("!=") + 2 :]
                 print(f"\tCasting column {col_name} type to {target_type}")
                 db.sql(f"ALTER TABLE {table} ALTER {col_name} TYPE {target_type}")
+
+
+# TODO: intervention for setting primary keys
 
 
 def get_schema_version(db) -> int:

@@ -151,10 +151,28 @@ def migration_20260918(db):
     )
 
 
+def migration_20261220(db):
+    """Add primary keys to every table, this makes it easier to avoid adding
+    duplicate data in run exports/imports etc."""
+    db.sql(
+        """
+        ALTER TABLE cf_run ADD PRIMARY KEY (id);
+        ALTER TABLE cf_stage ADD PRIMARY KEY (id);
+        ALTER TABLE cf_artifact ADD PRIMARY KEY (id);
+        ALTER TABLE cf_run_stage ADD PRIMARY KEY (run_id, stage_id);
+        ALTER TABLE cf_stage_input ADD PRIMARY KEY (stage_id, artifact_id);
+        ALTER TABLE cf_run_artifact ADD PRIMARY KEY (run_id, artifact_id);
+
+        INSERT INTO cf_meta (schema_version) VALUES (20261220);
+        """
+    )
+
+
 MIGRATIONS = {
     1: original_tables,
     20260210: migration_20260210,
     20260829: migration_20260829,
     20260914: migration_20260914,
     20260918: migration_20260918,
+    20261220: migration_20261220,
 }
