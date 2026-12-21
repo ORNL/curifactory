@@ -153,15 +153,32 @@ def migration_20260918(db):
 
 def migration_20261220(db):
     """Add primary keys to every table, this makes it easier to avoid adding
-    duplicate data in run exports/imports etc."""
+    duplicate data in run exports/imports etc.
+
+    This also splits out cf_stage_inputs into a separate table to track stage dependencies
+    (this is necessary to allow primary keys to be used on both)
+    A complication is that all existing data with stage dependencies needs to be transferred
+    over to the new table
+    """
     db.sql(
         """
         ALTER TABLE cf_run ADD PRIMARY KEY (id);
         ALTER TABLE cf_stage ADD PRIMARY KEY (id);
         ALTER TABLE cf_artifact ADD PRIMARY KEY (id);
         ALTER TABLE cf_run_stage ADD PRIMARY KEY (run_id, stage_id);
-        ALTER TABLE cf_stage_input ADD PRIMARY KEY (stage_id, artifact_id);
         ALTER TABLE cf_run_artifact ADD PRIMARY KEY (run_id, artifact_id);
+
+
+        CREATE TABLE cf_stage_input_stage (stage_id UUID, stage_dependency_id UUID, PRIMARY KEY (stage_id, stage_dependency_id));
+        INSERT INTO cf_stage_input_stage
+            SELECT stage_id, stage_dependency_id FROM cf_stage_input
+            WHERE stage_dependency_id IS NOT NULL;
+
+        DELETE FROM cf_stage_input WHERE stage_dependency_id IS NOT NULL;
+        ALTER TABLE cf_stage_input DROP stage_dependency_id;
+
+        ALTER TABLE cf_stage_input ADD PRIMARY KEY (stage_id, artifact_id);
+
 
         INSERT INTO cf_meta (schema_version) VALUES (20261220);
         """

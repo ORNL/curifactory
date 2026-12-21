@@ -1,5 +1,8 @@
 """Functions to manage/create/update curifactory store database tables."""
 
+import os
+import shutil
+
 import duckdb
 
 import curifactory.experimental as cf
@@ -77,6 +80,11 @@ SCHEMAS = {
         "stage_dependency_id UUID",
         "PRIMARY KEY (stage_id, artifact_id)",
     ],
+    "cf_stage_input_stage": [
+        "stage_id UUID",
+        "stage_dependency_id UUID",
+        "PRIMARY KEY (stage_id, stage_dependency_id)",
+    ],
     "cf_run_artifact": [
         "run_id UUID",
         "artifact_id UUID",
@@ -103,7 +111,16 @@ def ensure_tables(db, prefix: str = ""):
 def verify_schemas(db):
     broken = False
     errors = {}
+    table_names = db.sql("SHOW TABLES;").df().name.tolist()
     for table, cols in SCHEMAS.items():
+
+        if table not in table_names:
+            broken = True
+            if table not in errors:
+                errors[table] = []
+            errors[table].append((table, "missing table"))
+            continue
+
         existing_cols = (
             db.sql(f"SELECT column_name, column_type, key FROM (DESCRIBE {table})").df()
             # .column_name.values
@@ -201,8 +218,36 @@ def run_migrations(db):
     starting_version = get_schema_version(db)
     for migration_version, migration in db_migrations.MIGRATIONS.items():
         if migration_version > starting_version:
-            cf.get_manager().logger.info(f"Running migration {migration_version}...")
-            migration(db)
+            _run_migration(db, migration, migration_version)
+
+
+def _run_migration(db, migration, migration_version):
+    """Run a migration _safely_ by backing up the database beforehand and restoring on any errors."""
+    # this function is separate to make it easier to test
+    db_names = db.sql("SHOW DATABASES;").df().database_name.tolist()
+    db_name = db_names[0]  # it should just be the main store
+    bak_path = f"{cf.get_manager().database_path}_bak_pre_{migration_version}"
+    db.execute(
+        f"""
+        ATTACH '{bak_path}' as backup;
+        COPY FROM DATABASE {db_name} TO backup;
+        DETACH backup;
+    """
+    )
+
+    try:
+        cf.get_manager().logger.info(f"Running migration {migration_version}...")
+        migration(db)
+    except:  # noqa:E722
+        cf.get_manager().logger.error("Migration failed, restoring backup")
+        cf.get_manager().logger.error(
+            f"Copying {bak_path} to {cf.get_manager().database_path}"
+        )
+        os.remove(f"{cf.get_manager().database_path}")
+        shutil.copy(bak_path, cf.get_manager().database_path)
+        if os.path.exists(f"{cf.get_manager().database_path}.wal"):
+            os.remove(f"{cf.get_manager().database_path}.wal")
+        raise
 
 
 FIXES = {

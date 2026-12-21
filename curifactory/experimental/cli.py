@@ -337,6 +337,8 @@ def cmd_db(parsed, parser, db_parser):
                             print(
                                 f"Column {error[0]} is not supposed to be a primary key"
                             )
+                        elif error[1] == "missing table":
+                            print(f"Table {error[0]} is missing")
                 exit(1)
     elif parsed.sub_command == "migrate":
         manager.init_root_logging()
