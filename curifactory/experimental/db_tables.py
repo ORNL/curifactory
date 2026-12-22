@@ -223,16 +223,8 @@ def run_migrations(db):
 def _run_migration(db, migration, migration_version):
     """Run a migration _safely_ by backing up the database beforehand and restoring on any errors."""
     # this function is separate to make it easier to test
-    db_names = db.sql("SHOW DATABASES;").df().database_name.tolist()
-    db_name = db_names[0]  # it should just be the main store
     bak_path = f"{cf.get_manager().database_path}_bak_pre_{migration_version}"
-    db.execute(
-        f"""
-        ATTACH '{bak_path}' as backup;
-        COPY FROM DATABASE {db_name} TO backup;
-        DETACH backup;
-    """
-    )
+    cf.get_manager().export_db(bak_path)
 
     try:
         cf.get_manager().logger.info(f"Running migration {migration_version}...")
@@ -247,6 +239,8 @@ def _run_migration(db, migration, migration_version):
         if os.path.exists(f"{cf.get_manager().database_path}.wal"):
             os.remove(f"{cf.get_manager().database_path}.wal")
         raise
+    # on success remove the backup db
+    os.remove(bak_path)
 
 
 FIXES = {

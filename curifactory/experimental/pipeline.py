@@ -143,7 +143,12 @@ class Pipeline:
             """,
                 params=dict(this_run_id=self.db_id),
             ).df()
-        return df.reference.tolist()
+        reference_list = df.reference.tolist()
+        if self.reference not in reference_list:
+            # this could happen if a run errored before any artifacts from
+            # _this_ pipeline were saved.
+            reference_list.append(self.reference)
+        return reference_list
 
     @property
     def artifacts(self):

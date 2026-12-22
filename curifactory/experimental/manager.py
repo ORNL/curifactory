@@ -6,6 +6,7 @@ import importlib
 import json
 import logging
 import os
+import shutil
 import sys
 import threading
 import traceback
@@ -1194,29 +1195,19 @@ class Manager:
             )
 
     def _export_reference_db_rows(self, reference: str, target_db_path: str):
-        # TODO: don't duplicate rows, check on each one of these, see notes
-        # https://stackoverflow.com/questions/26303247/sql-insert-only-new-records
-        # TODO: alternatively make it so there's _actually_ primary keys
-        # involved?
         with self.db_connection() as db:
             db.execute(f"""ATTACH '{target_db_path}' as external""")
             cf.db_tables.ensure_tables(db, "external.")
             db.execute(
                 f"""
-                INSERT INTO external.cf_run
+                INSERT OR IGNORE INTO external.cf_run
                     SELECT * FROM cf_run
                     WHERE cf_run.reference = '{reference}'
-
-                    AND NOT EXISTS
-                    (
-                        SELECT * FROM external.cf_run
-                        WHERE external.cf_run.reference = cf_run.reference
-                    )
-            """
+                """
             )
             db.execute(
                 f"""
-                INSERT INTO external.cf_artifact
+                INSERT OR IGNORE INTO external.cf_artifact
                     SELECT cf_artifact.* FROM cf_artifact
                     JOIN cf_run ON cf_artifact.run_id = cf_run.id
                     WHERE cf_run.reference = '{reference}'
@@ -1224,7 +1215,7 @@ class Manager:
             )
             db.execute(
                 f"""
-                INSERT INTO external.cf_stage
+                INSERT OR IGNORE INTO external.cf_stage
                     SELECT cf_stage.* FROM cf_stage
                     JOIN cf_run ON cf_stage.run_id = cf_run.id
                     WHERE cf_run.reference = '{reference}'
@@ -1232,7 +1223,7 @@ class Manager:
             )
             db.execute(
                 f"""
-                INSERT INTO external.cf_stage_input
+                INSERT OR IGNORE INTO external.cf_stage_input
                     SELECT cf_stage_input.* FROM cf_stage_input
                     JOIN cf_stage ON cf_stage_input.stage_id = cf_stage.id
                     JOIN cf_run ON cf_stage.run_id = cf_run.id
@@ -1241,16 +1232,16 @@ class Manager:
             )
             db.execute(
                 f"""
-                INSERT INTO external.cf_stage_input
-                    SELECT cf_stage_input.* FROM cf_stage_input
-                    JOIN cf_stage ON cf_stage_input.stage_id = cf_stage.id
+                INSERT OR IGNORE INTO external.cf_stage_input_stage
+                    SELECT cf_stage_input_stage.* FROM cf_stage_input_stage
+                    JOIN cf_stage ON cf_stage_input_stage.stage_id = cf_stage.id
                     JOIN cf_run ON cf_stage.run_id = cf_run.id
                     WHERE cf_run.reference = '{reference}'
             """
             )
             db.execute(
                 f"""
-                INSERT INTO external.cf_run_artifact
+                INSERT OR IGNORE INTO external.cf_run_artifact
                     SELECT cf_run_artifact.* FROM cf_run_artifact
                     JOIN cf_artifact ON cf_run_artifact.artifact_id = cf_artifact.id
                     JOIN cf_run ON cf_artifact.run_id = cf_run.id
@@ -1259,7 +1250,7 @@ class Manager:
             )
             db.execute(
                 f"""
-                INSERT INTO external.cf_run_stage
+                INSERT OR IGNORE INTO external.cf_run_stage
                     SELECT cf_run_stage.* FROM cf_run_stage
                     JOIN cf_stage ON cf_run_stage.stage_id = cf_stage.id
                     JOIN cf_run ON cf_stage.run_id = cf_run.id
@@ -1268,9 +1259,9 @@ class Manager:
             )
             db.execute("""DETACH external""")
 
-    def export_run(self, reference: str, target_loc: str):
+    def export_run(self, reference: str, target_loc: str, use_zip: bool = True):
         export_path = Path(target_loc) / reference
-        export_path.mkdir(exist_ok=True)
+        export_path.mkdir(parents=True, exist_ok=True)
 
         ref_pipeline = cf.PipelineFromRef(reference)
         for involved_ref in ref_pipeline.references:
@@ -1284,30 +1275,84 @@ class Manager:
         # copy all cached files as long as wasn't a manual path override
         # TODO: may need to check cacher db_id with what's expected from
         # references above?
-        for artifact in ref_pipeline:
+        for artifact in ref_pipeline.artifacts:
             if artifact.cacher is not None and artifact.cacher.check(silent=True):
                 artifact.cacher.copy(str(cache_path))
 
         # copy log if feasible
+        orig_log_path = Path(cf.get_manager().logs_path) / f"{reference}.log"
+        if orig_log_path.exists():
+            new_log_path = export_path
+            shutil.copy(str(orig_log_path), str(new_log_path))
 
         # copy report if feasible
+        orig_report_path = Path(cf.get_manager().reports_path) / reference
+        if orig_report_path.exists():
+            new_report_path = export_path / reference
+            shutil.copytree(str(orig_report_path), str(new_report_path))
 
-        # TODO: dump env information like requirements etc??
+        if use_zip:
+            shutil.make_archive(f"{export_path}.zip", "zip", str(export_path))
+            shutil.rmtree(export_path)
 
     def import_run(self, run_loc: str):
-        pass
+        if run_loc.endswith(".zip"):
+            shutil.unpack_archive(run_loc)
+            run_loc = run_loc[:-4]
+        run_loc = Path(run_loc)
+        # TODO: probably a mistake to assume that reference is just the loc
+        # name, should figure out better approach to this.
+        reference = run_loc.stem
+        shutil.copytree(
+            str(run_loc / "cache"), cf.get_manager().cache_path, dirs_exist_ok=True
+        )
 
-    def export_db(self, target_loc: str):
-        pass
+        orig_log_path = run_loc / f"{reference}.log"
+        if orig_log_path.exists():
+            new_log_path = Path(cf.get_manager().logs_path) / f"{reference}.log"
+            shutil.copy(str(orig_log_path), str(new_log_path))
+
+        orig_report_path = run_loc / reference
+        if orig_report_path.exists():
+            new_report_path = Path(cf.get_manager().report_path) / reference
+            shutil.copy(str(orig_report_path), str(new_report_path))
+
+        self.import_db(str(run_loc / "export_store.db"))
+
+        cf.reporting.generate_index(save=True)
+
+    def export_db(self, target_db_path: str):
+        with self.db_connection() as db:
+            db_names = db.sql("SHOW DATABASES;").df().database_name.tolist()
+            db_name = db_names[0]  # it should just be the main store
+            db.execute(
+                f"""
+                ATTACH '{target_db_path}' as backup;
+                COPY FROM DATABASE {db_name} TO backup;
+                DETACH backup;
+            """
+            )
 
     def import_db(self, import_db_path: str):
-        # TODO: only insert if not exists, check notes
         with self.db_connection() as db:
             db.execute(f"""ATTACH '{import_db_path}' as external""")
-            db.execute("""INSERT INTO cf_run FROM external.cf_run""")
-            db.execute("""INSERT INTO cf_stage FROM external.cf_stage""")
-            db.execute("""INSERT INTO cf_artifact FROM external.cf_artifact""")
-            db.execute("""INSERT INTO cf_stage_input FROM external.cf_stage_input""")
+            db.execute("""INSERT OR IGNORE INTO cf_run FROM external.cf_run""")
+            db.execute("""INSERT OR IGNORE INTO cf_stage FROM external.cf_stage""")
+            db.execute(
+                """INSERT OR IGNORE INTO cf_artifact FROM external.cf_artifact"""
+            )
+            db.execute(
+                """INSERT OR IGNORE INTO cf_stage_input FROM external.cf_stage_input"""
+            )
+            db.execute(
+                """INSERT OR IGNORE INTO cf_stage_input_stage FROM external.cf_stage_input_stage"""
+            )
+            db.execute(
+                """INSERT OR IGNORE INTO cf_run_artifact FROM external.cf_run_artifact"""
+            )
+            db.execute(
+                """INSERT OR IGNORE INTO cf_run_stage FROM external.cf_run_stage"""
+            )
             db.execute("""DETACH external""")
 
     def db_connection(self):
@@ -1349,7 +1394,7 @@ class Manager:
         # TODO: prob don't need run_name, should already have in current pipeline
         # info
         self.log_file_handler = logging.FileHandler(
-            str(Path(self.logs_path) / run_name)
+            str(Path(self.logs_path) / f"{run_name}.log")
         )
         plain_log_formatter = logging.Formatter(
             # "%(asctime)s [%(levelname)s] {PID:%(process)s} - %(prefix)s%(message)s"
