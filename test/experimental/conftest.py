@@ -13,7 +13,9 @@ def test_manager():
     manager = Manager.from_config(
         {"default_pipeline_modules": ["test.experimental.pipelines.example"]}
     )
-    return manager
+    with manager:
+        yield manager
+    # return manager
 
 
 @pytest.fixture()

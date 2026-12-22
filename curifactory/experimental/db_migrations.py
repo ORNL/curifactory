@@ -156,7 +156,7 @@ def migration_20261220(db):
     duplicate data in run exports/imports etc.
 
     This also splits out cf_stage_inputs into a separate table to track stage dependencies
-    (this is necessary to allow primary keys to be used on both)
+    (this is necessary to allow primary keys to be used on both, because of not null requirements)
     A complication is that all existing data with stage dependencies needs to be transferred
     over to the new table
     """

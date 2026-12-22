@@ -850,7 +850,8 @@ class Manager:
             )
 
         # get it's stage id
-        self.record_stage_used_in_run(stage_id)
+        if stage_id is not None:
+            self.record_stage_used_in_run(stage_id)
 
     def record_stage_used_in_run(self, stage_id: UUID):
         """Fills the cf_run_stage table"""
@@ -884,11 +885,15 @@ class Manager:
                 params=dict(stage_id=stage_id),
             ).df()
 
+            stage_stage_dep_df = db.sql(
+                "SELECT * FROM cf_stage_input_stage WHERE stage_id = $stage_id",
+                params=dict(stage_id=stage_id),
+            ).df()
+
         for _, row in stage_dep_df.iterrows():
-            if pd.isna(row.stage_dependency_id):
-                self.record_artifact_used_in_run(row.artifact_id)
-            elif pd.isna(row.artifact_id):
-                self.record_stage_used_in_run(row.stage_dependency_id)
+            self.record_artifact_used_in_run(row.artifact_id)
+        for _, row in stage_stage_dep_df.iterrows():
+            self.record_stage_used_in_run(row.stage_dependency_id)
 
     def record_artifact(self, artifact: cf.Artifact):
         if not self.currently_recording:

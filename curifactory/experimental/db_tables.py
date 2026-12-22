@@ -77,7 +77,6 @@ SCHEMAS = {
         "artifact_id UUID",
         "arg_index INTEGER",
         "arg_name VARCHAR",
-        "stage_dependency_id UUID",
         "PRIMARY KEY (stage_id, artifact_id)",
     ],
     "cf_stage_input_stage": [

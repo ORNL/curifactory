@@ -13,7 +13,6 @@ from functools import wraps
 from typing import Any
 from uuid import UUID
 
-import pandas as pd
 import psutil
 
 # NOTE: resource only exists on unix systems
@@ -360,6 +359,9 @@ class Stage:
             stage_input_rows = db.sql(
                 f"select * from cf_stage_input where stage_id = '{uuid}'"
             ).df()
+            stage_stage_input_rows = db.sql(
+                f"select * from cf_stage_input_stage where stage_id = '{uuid}'"
+            ).df()
 
         if prepopulated_stage is not None:
             stage = prepopulated_stage
@@ -373,19 +375,18 @@ class Stage:
         building_stages[uuid] = stage
 
         stage_inputs = []
-        for index, row in stage_input_rows.iterrows():
-            if not pd.isna(row["artifact_id"]):
-                stage_inputs.append(
-                    cf.artifact.Artifact.load_from_uuid(
-                        row["artifact_id"], building_stages, building_artifacts
-                    )
+        for _, row in stage_input_rows.iterrows():
+            stage_inputs.append(
+                cf.artifact.Artifact.load_from_uuid(
+                    row["artifact_id"], building_stages, building_artifacts
                 )
-            elif not pd.isna(row["stage_dependency_id"]):
-                stage.dependencies.append(
-                    Stage.load_from_uuid(
-                        row["stage_dependency_id"], building_stages, building_artifacts
-                    )
+            )
+        for _, row in stage_stage_input_rows.iterrows():
+            stage.dependencies.append(
+                Stage.load_from_uuid(
+                    row["stage_dependency_id"], building_stages, building_artifacts
                 )
+            )
 
         stage.args = stage_inputs
         return stage
