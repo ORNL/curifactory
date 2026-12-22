@@ -816,7 +816,7 @@ class Manager:
 
     def record_artifact_used_in_run(self, artifact_id: UUID):
         """Fills the cf_run_artifact table"""
-        if not self.currently_recording:
+        if not self.currently_recording or self.current_pipeline_run is None:
             return
 
         run_id = self.current_pipeline_run.db_id
@@ -1292,14 +1292,15 @@ class Manager:
             shutil.copytree(str(orig_report_path), str(new_report_path))
 
         if use_zip:
-            shutil.make_archive(f"{export_path}.zip", "zip", str(export_path))
+            shutil.make_archive(f"{export_path}", "zip", str(export_path))
             shutil.rmtree(export_path)
 
     def import_run(self, run_loc: str):
-        if run_loc.endswith(".zip"):
-            shutil.unpack_archive(run_loc)
-            run_loc = run_loc[:-4]
         run_loc = Path(run_loc)
+        if run_loc.suffix == ".zip":
+            new_target = run_loc.with_suffix("")
+            shutil.unpack_archive(str(run_loc), str(new_target))
+            run_loc = new_target
         # TODO: probably a mistake to assume that reference is just the loc
         # name, should figure out better approach to this.
         reference = run_loc.stem
@@ -1314,8 +1315,10 @@ class Manager:
 
         orig_report_path = run_loc / reference
         if orig_report_path.exists():
-            new_report_path = Path(cf.get_manager().report_path) / reference
-            shutil.copy(str(orig_report_path), str(new_report_path))
+            new_report_path = Path(cf.get_manager().reports_path) / reference
+            shutil.copytree(
+                str(orig_report_path), str(new_report_path), dirs_exist_ok=True
+            )
 
         self.import_db(str(run_loc / "export_store.db"))
 

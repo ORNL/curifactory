@@ -1065,11 +1065,17 @@ class PipelineFromRef(Pipeline):
     def __post_init__(self):
 
         with cf.get_manager().db_connection() as db:
-            pipeline_row = (
-                db.sql(f"select * from cf_run where reference = '{self.name}'")
-                .df()
-                .iloc[0]
-            )
+            try:
+                pipeline_row = (
+                    db.sql(f"select * from cf_run where reference = '{self.name}'")
+                    .df()
+                    .iloc[0]
+                )
+            except IndexError:
+                raise KeyError(
+                    f"Pipeline run with reference '{self.name}' not found in database"
+                )
+
             self.target_artifact_row = None
             if not pd.isna(pipeline_row.target_id):
                 self.target_artifact_row = (
