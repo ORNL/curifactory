@@ -779,6 +779,16 @@ def cmd_reports(parsed, parser, reports_parser):
     os.chdir("..")
 
 
+def cmd_export(parsed, parser, export_parser):
+    manager = cf.get_manager()
+    manager.export_run(parsed.reference, parsed.destination, use_zip=parsed.zip)
+
+
+def cmd_import(parsed, parser, import_parser):
+    manager = cf.get_manager()
+    manager.import_run(parsed.import_path)
+
+
 def main():  # noqa: C901
     global GLOBAL_CONFIG
 
@@ -903,6 +913,35 @@ def main():  # noqa: C901
         dest="global_config_key_values",
         help="Additional configuration key=value pairs to add to global config",
         type=lambda kv: kv.split("="),
+    )
+
+    export_parser = subparsers.add_parser(
+        "export",
+        help="Export a run and any existing cached artifacts, to be importable via `cf import`",
+    )
+    export_parser.add_argument(
+        "reference",
+        help="The run reference name (pipeline name, run number, and timestamp)",
+    )
+    export_parser.add_argument(
+        "destination",
+        nargs="?",
+        default=None,
+        help="The path to save the export data at",
+    )
+    export_parser.add_argument(
+        "-z",
+        "--zip",
+        help="Zip the resulting folder to make it easier to transfer elsewhere.",
+        dest="zip",
+        action="store_true",
+    )
+
+    import_parser = subparsers.add_parser(
+        "import", help="Import a previously exported run"
+    )
+    import_parser.add_argument(
+        "import_path", help="The path of the exported run zip or folder"
     )
 
     run_parser = subparsers.add_parser("run", help="Run an pipeline", add_help=False)
@@ -1088,6 +1127,10 @@ def main():  # noqa: C901
         cmd_ls(parsed, parser, ls_parser)
     elif parsed.command == "reports":
         cmd_reports(parsed, parser, reports_parser)
+    elif parsed.command == "export":
+        cmd_export(parsed, parser, export_parser)
+    elif parsed.command == "import":
+        cmd_import(parsed, parser, export_parser)
     elif parsed.command == "clear":
         cmd_clear(parsed, parser, clear_parser)
 

@@ -53,6 +53,7 @@ class Manager:
         cache_path: str = "data/cache",
         reports_path: str = "reports",
         logs_path: str = "logs",
+        default_runs_path: str = "data/runs",
         default_pipeline_modules: list[str] = None,
         **additional_configuration,
     ):
@@ -83,6 +84,8 @@ class Manager:
         self.reports_path = reports_path
 
         self.logs_path = logs_path
+
+        self.default_runs_path = default_runs_path
 
         self.repr_functions: dict[type, callable] = {
             duckdb.DuckDBPyRelation: lambda obj: f"(duckdb) {len(obj)} rows",
@@ -981,7 +984,7 @@ class Manager:
         with self.db_connection() as db:
             db.execute(
                 """
-                    INSERT INTO cf_stage_input (
+                    INSERT INTO cf_stage_input_stage (
                         stage_id,
                         stage_dependency_id
                     )
@@ -1259,7 +1262,10 @@ class Manager:
             )
             db.execute("""DETACH external""")
 
-    def export_run(self, reference: str, target_loc: str, use_zip: bool = True):
+    def export_run(self, reference: str, target_loc: str = None, use_zip: bool = True):
+        if target_loc is None:
+            target_loc = self.default_runs_path
+
         export_path = Path(target_loc) / reference
         export_path.mkdir(parents=True, exist_ok=True)
 
