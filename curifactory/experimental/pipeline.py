@@ -5,6 +5,7 @@ import dataclasses
 import html
 import inspect
 import json
+import time
 from contextlib import chdir
 from dataclasses import dataclass, field, make_dataclass
 from pathlib import Path
@@ -54,7 +55,16 @@ class Pipeline:
         cf.get_manager()._pipeline_defining_stack.append(self)
         self.ensure_context_copies()
         try:
-            definition_outputs = self.define()
+            if cf.get_manager().debug_imports_mode:
+                start = time.perf_counter()
+                definition_outputs = self.define()
+                end = time.perf_counter()
+                cf.get_manager().logger.debug(
+                    f"Defined pipeline {self.name} in {cf.utils.human_readable_time(end - start)}"
+                )
+            else:
+                definition_outputs = self.define()
+
         except Exception as e:
             e.add_note(
                 f"Failed trying to define pipeline '{self.__class__.__name__}: {self.name}'"

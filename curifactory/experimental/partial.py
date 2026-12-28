@@ -299,26 +299,31 @@ class SubErrorHandler:
                 [str(exc_type.__name__), str(exc_value), traceback.format_tb(tb)]
             )
 
-            # we suppress the error under two conditions:
-            # 1. continue_on_errors is true and/or includes the exception type
-            #   (user wants to either go through all iterations caching as much
-            #   data as possible before raising on outer context manager
-            #   completion, or missing data simply not mattering and continuing)
-            # 2. retries is > 0 and retry_count < retries
-            #   (user wants to retry first instead of simply exiting on first
-            #   error)
-            if (
-                (isinstance(self.continue_on_errors, bool) and self.continue_on_errors)
-                or (
-                    isinstance(self.continue_on_errors, list)
-                    and exc_type in self.continue_on_errors
-                )
-                or (
-                    self.parent.retries > 0
-                    and self.parent.retry_count < self.parent.retries
-                )
-            ):
-                return True
+            # special handling for keyboardinterrupt, we shouldn't ignore those
+            if not isinstance(exc_type, KeyboardInterrupt):
+                # we suppress the error under two conditions:
+                # 1. continue_on_errors is true and/or includes the exception type
+                #   (user wants to either go through all iterations caching as much
+                #   data as possible before raising on outer context manager
+                #   completion, or missing data simply not mattering and continuing)
+                # 2. retries is > 0 and retry_count < retries
+                #   (user wants to retry first instead of simply exiting on first
+                #   error)
+                if (
+                    (
+                        isinstance(self.continue_on_errors, bool)
+                        and self.continue_on_errors
+                    )
+                    or (
+                        isinstance(self.continue_on_errors, list)
+                        and exc_type in self.continue_on_errors
+                    )
+                    or (
+                        self.parent.retries > 0
+                        and self.parent.retry_count < self.parent.retries
+                    )
+                ):
+                    return True
 
             # otherwise, we let the error propagate upwards to the outer context
             # manager (it should handle saving and being graceful and all)

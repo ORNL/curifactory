@@ -629,6 +629,7 @@ def cmd_ls(parsed, parser, ls_parser):  # noqa: C901
     if parsed.debug:
         manager.logger.setLevel(logging.DEBUG)
         manager.init_root_logging()
+        manager.debug_imports_mode = True
 
     if not parsed.list_runs:
         manager.load_default_pipeline_imports()

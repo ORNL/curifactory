@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime
 from getpass import getuser
@@ -356,6 +357,10 @@ class Manager:
 
         self.jinja_environment = None
 
+        self.debug_imports_mode: bool = False
+        """Debug mode is set by the CLI to get additional info like timings of imports etc. (intended to help
+        figure out how to speed up basic cf commands)"""
+
         self.ensure_dir_paths()
         self.ensure_store_tables()
         self.ensure_sys_path()
@@ -539,8 +544,16 @@ class Manager:
         if self._default_imports:
             return
         if self.default_pipeline_modules is not None:
+            # import_times = {}
             for module in self.default_pipeline_modules:
+                # start = time.perf_counter()
                 self.import_pipelines_from_module(module)
+                # end = time.perf_counter()
+                # import_times[module] = end - start
+            # self.logger.debug("------ Default pipeline import times ------")
+            # for key, value in import_times.items():
+            #     self.logger.debug(f"{key} - {cf.utils.human_readable_time(value)}")
+
         self._default_imports = True
 
     def import_pipelines_from_module(self, module_str: str) -> str:
@@ -694,7 +707,66 @@ class Manager:
         (All other exceptions will still raise)"""
         module = None
         try:
+            if self.debug_imports_mode:
+                import_times = []
+
+                import inspect
+
+                cwd = os.getcwd()
+                old_import = __import__
+
+                def new_import(name, globals=None, locals=None, fromlist=(), level=0):
+                    track = False
+                    if name not in sys.modules:
+                        frame = inspect.currentframe().f_back
+                        module_path = frame.f_globals["__file__"]
+                        # only track direct imports from our own code (otherwise
+                        # way too many that we don't care about)
+                        if cwd in module_path:
+                            track = True
+
+                    if track:
+                        start = time.perf_counter()
+                        import_result = old_import(
+                            name,
+                            globals=globals,
+                            locals=locals,
+                            fromlist=fromlist,
+                            level=level,
+                        )
+                        end = time.perf_counter()
+                        import_times.append(
+                            (
+                                module_path,
+                                name,
+                                cf.utils.human_readable_time(end - start),
+                            )
+                        )
+                    else:
+                        import_result = old_import(
+                            name,
+                            globals=globals,
+                            locals=locals,
+                            fromlist=fromlist,
+                            level=level,
+                        )
+                    return import_result
+
+                import builtins
+
+                builtins.__import__ = new_import
+
             module = importlib.import_module(module_str)
+
+            if self.debug_imports_mode:
+                builtins.__import__ = old_import
+
+                for import_source, import_name, import_time in import_times:
+                    self.logger.debug(
+                        f"IMPORT TIME: {import_source} - {import_name} - {import_time}"
+                    )
+                # TODO: print results
+
         except ModuleNotFoundError as e:
             if not module_str.endswith(e.name) and not module_str.startswith(e.name):
                 raise
