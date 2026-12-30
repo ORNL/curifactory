@@ -409,6 +409,8 @@ class Pipeline:
         if self.dirty_workdir:
             commit += "<b style='color: orange'>*</b>"
 
+        other_refs = [*self.references]
+        other_refs.remove(self.reference)
         template = manager.jinja_environment.get_template(template)
         output = template.render(
             reportables=self.reportables,
@@ -449,6 +451,7 @@ class Pipeline:
             pipeline_exception_stack=self.exception_stack,
             cli=self.cli,
             global_config=manager.additional_configuration,
+            prev_references=other_refs,
         )
 
         if save:

@@ -320,6 +320,14 @@ class Manager:
                         <tr><td>{{ key }}: </td><td><b>{{ value }}</b></td></tr>
                     {% endfor %}
                     </table>
+                    {% if prev_references|length > 0 %}
+                        Based on previous runs:
+                        <ul>
+                        {% for item in prev_references %}
+                            <li><a href='reports/{{ item }}/{{ item }}.html'>{{ item }}</a></li>
+                        {% endfor %}
+                        </ul>
+                    {% endif %}
                 </div>
             """,
             # "metadata.html": """
@@ -1353,12 +1361,26 @@ class Manager:
 
         export_path = Path(target_loc) / reference
         export_path.mkdir(parents=True, exist_ok=True)
+        (export_path / "logs").mkdir(exist_ok=True)
+        (export_path / "reports").mkdir(exist_ok=True)
 
         ref_pipeline = cf.PipelineFromRef(reference)
         for involved_ref in ref_pipeline.references:
             self._export_reference_db_rows(
                 involved_ref, f"{export_path}/export_store.db"
             )
+
+            # copy logs if feasible
+            orig_log_path = Path(cf.get_manager().logs_path) / f"{involved_ref}.log"
+            if orig_log_path.exists():
+                new_log_path = export_path / "logs"
+                shutil.copy(str(orig_log_path), str(new_log_path))
+
+            # copy reports if feasible
+            orig_report_path = Path(cf.get_manager().reports_path) / reference
+            if orig_report_path.exists():
+                new_report_path = export_path / "reports" / reference
+                shutil.copytree(str(orig_report_path), str(new_report_path))
 
         cache_path = export_path / "cache"
         cache_path.mkdir(exist_ok=True)
@@ -1370,17 +1392,16 @@ class Manager:
             if artifact.cacher is not None and artifact.cacher.check(silent=True):
                 artifact.cacher.copy(str(cache_path))
 
-        # copy log if feasible
-        orig_log_path = Path(cf.get_manager().logs_path) / f"{reference}.log"
-        if orig_log_path.exists():
-            new_log_path = export_path
-            shutil.copy(str(orig_log_path), str(new_log_path))
-
-        # copy report if feasible
-        orig_report_path = Path(cf.get_manager().reports_path) / reference
-        if orig_report_path.exists():
-            new_report_path = export_path / reference
-            shutil.copytree(str(orig_report_path), str(new_report_path))
+        # write a curifactory config for the exported file so you can run cf
+        # commands separately inside of it (e.g. `cf db`, `cf reports`, etc.)
+        local_config = {
+            "database_path": "export_store.db",
+            "cache_path": "cache",
+            "reports_path": "reports",
+            "logs_path": "logs",
+        }
+        with open(str(export_path / CONFIGURATION_FILE), "w") as outfile:
+            json.dump(local_config, outfile, indent=4)
 
         if use_zip:
             shutil.make_archive(f"{export_path}", "zip", str(export_path))
@@ -1394,22 +1415,29 @@ class Manager:
             run_loc = new_target
         # TODO: probably a mistake to assume that reference is just the loc
         # name, should figure out better approach to this.
-        reference = run_loc.stem
         shutil.copytree(
             str(run_loc / "cache"), cf.get_manager().cache_path, dirs_exist_ok=True
         )
 
-        orig_log_path = run_loc / f"{reference}.log"
-        if orig_log_path.exists():
-            new_log_path = Path(cf.get_manager().logs_path) / f"{reference}.log"
-            shutil.copy(str(orig_log_path), str(new_log_path))
+        shutil.copytree(
+            str(run_loc / "logs"), cf.get_manager().logs_path, dirs_exist_ok=True
+        )
 
-        orig_report_path = run_loc / reference
-        if orig_report_path.exists():
-            new_report_path = Path(cf.get_manager().reports_path) / reference
-            shutil.copytree(
-                str(orig_report_path), str(new_report_path), dirs_exist_ok=True
-            )
+        shutil.copytree(
+            str(run_loc / "reports"), cf.get_manager().reports_path, dirs_exist_ok=True
+        )
+
+        # orig_log_path = run_loc / f"{reference}.log"
+        # if orig_log_path.exists():
+        #     new_log_path = Path(cf.get_manager().logs_path) / f"{reference}.log"
+        #     shutil.copy(str(orig_log_path), str(new_log_path))
+        #
+        # orig_report_path = run_loc / reference
+        # if orig_report_path.exists():
+        #     new_report_path = Path(cf.get_manager().reports_path) / reference
+        #     shutil.copytree(
+        #         str(orig_report_path), str(new_report_path), dirs_exist_ok=True
+        #     )
 
         self.import_db(str(run_loc / "export_store.db"))
 

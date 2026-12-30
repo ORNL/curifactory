@@ -1,0 +1,8 @@
+{
+    "database_path": "data/store.db",
+    "cache_path": "data/cache",
+    "reports_path": "reports",
+    "logs_path": "logs",
+    "default_runs_path": "data/runs",
+    "default_pipeline_modules": ["example_pipelines"]
+}

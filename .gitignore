@@ -26,3 +26,7 @@ paper/paper.pdf
 paper/media
 
 .virtual_documents/*
+
+examples/experimental/data/*
+examples/experimental/logs/*
+examples/experimental/reports/*
