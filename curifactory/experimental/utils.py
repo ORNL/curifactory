@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 import argparse
 import json
 import logging
 import os
 import platform
 import subprocess
+from pathlib import Path
 
 from graphviz import Digraph
 
@@ -242,3 +245,37 @@ def get_conda_env(requested_only: bool = False) -> str:
         # fix random garbage at end of output (?!)
         output = output[:-7]
         return output
+
+
+def find_root_config(config_file_name: str, debug: bool = False) -> str | None:
+    """If a config file isn't found, returns None, otherwise returns the config
+    with appropriate number of ".." prefixed, to refer to a parent dir.
+    """
+    search_depth = 3
+    prefix = "./"
+    search_name = f"{prefix}{config_file_name}"
+    if debug:
+        print(f"Looking for config {search_name} at {Path(search_name).resolve()}...")
+
+    while not Path(search_name).resolve().exists() and search_depth > 0:
+        prefix += "../"
+        search_depth -= 1
+        search_name = f"{prefix}{config_file_name}"
+        if debug:
+            print(
+                f"Looking for config {search_name} at {Path(search_name).resolve()}..."
+            )
+
+    if not os.path.exists(search_name):
+        return None
+    if debug:
+        print(f"Found! {Path(search_name).resolve()}")
+
+    return str(Path(search_name).resolve())
+
+
+def find_root_dir(config_file_name: str) -> str:
+    root_config_path = find_root_config(config_file_name)
+    if root_config_path is None:
+        return str(Path("./").resolve())
+    return str(Path(root_config_path).parent)

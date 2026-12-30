@@ -513,34 +513,6 @@ class Pipeline:
             mapped = stage.map(mapped)
         return mapped
 
-        # return self.outputs.map()
-
-        # TODO: do any necessary collapsing of sufficiently equivalent artifacts
-
-        for art in self.outputs:
-            # if there are any artifacts not from this artifact manager, make a
-            # copy that is
-            # if art.context is not None and != self.artifacts
-            if art.context != self.artifacts:
-                pass
-
-                # TODO: make copy (recursive)
-
-        # for art in self.outputs:
-        #     self.artifacts.artifacts[art.name] = art
-        #
-        #     for arg in art.compute.
-
-        # TODO TODO TODO this is where we add to the local artifact manager
-        # outputs = self.outputs
-        # outputs.context = self
-        # outputs.context_name = "outputs"
-        # artifact.Artifacts.artifacts[outputs.filter_name()] = outputs
-        # for art in self.outputs:
-        #     # TODO: unclear if the context/context_name is the right approach
-        #     art.context = self
-        #     art.context_name = name
-
     def _implicit_run(self):
         """If an artifact from this pipeline is manually retrieved and a compute
         step is required, start an implicit run with that artifact as the target."""

@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 from dataclasses import MISSING, fields
+from pathlib import Path
 
 import argcomplete
 
@@ -296,6 +297,10 @@ def cmd_run(parsed, parser, run_parser):  # noqa: C901
 def cmd_config(parsed, parser, conf_parser):
     import json
 
+    if parsed.debug:
+        cf.utils.find_root_config(cf.manager.CONFIGURATION_FILE, True)
+        print(f"Project root: {cf.utils.find_root_dir(cf.manager.CONFIGURATION_FILE)}")
+
     if parsed.sub_command == "create":
         manager = cf.get_manager()
         manager.additional_configuration.update(GLOBAL_CONFIG)
@@ -303,6 +308,20 @@ def cmd_config(parsed, parser, conf_parser):
             current_config = manager.config
             if current_config["default_pipeline_modules"] is None:
                 current_config["default_pipeline_modules"] = []
+            # alter config paths to be relative to current dir, so they more
+            # cleanly work when committed into version control and cloned
+            # elsewhere
+            for key in [
+                "database_path",
+                "cache_path",
+                "reports_path",
+                "logs_path",
+                "default_runs_path",
+            ]:
+                if Path(current_config[key]).is_absolute():
+                    current_config[key] = str(
+                        Path(current_config[key]).relative_to(manager.project_root)
+                    )
             json.dump(current_config, outfile, indent=4)
     else:
         manager = cf.get_manager()
@@ -773,11 +792,12 @@ def cmd_reports(parsed, parser, reports_parser):
     if parsed.gen_index:
         cf.reporting.generate_index(save=True)
 
+    cwd = os.getcwd()
     os.chdir(manager.reports_path)
     cf.utils.run_command(
         ["python", "-m", "http.server", str(parsed.port)]  # , "--bind", args.host]
     )
-    os.chdir("..")
+    os.chdir(cwd)
 
 
 def cmd_export(parsed, parser, export_parser):
@@ -828,6 +848,7 @@ def main():  # noqa: C901
     conf_subparsers.add_parser(
         "create", help="Set up a new curifactory_config.json file"
     )
+    conf_parser.add_argument("--debug", "--verbose", action="store_true", dest="debug")
 
     hist_parser = subparsers.add_parser("history", help="View previous runs")
     hist_parser.add_argument(

@@ -353,7 +353,7 @@ class Manager:
         self._logger = None
 
         self._sys_paths_added: bool = False
-        self.project_root: str = None
+        self.project_root: str = cf.utils.find_root_dir(CONFIGURATION_FILE)
 
         self.jinja_environment = None
 
@@ -361,9 +361,10 @@ class Manager:
         """Debug mode is set by the CLI to get additional info like timings of imports etc. (intended to help
         figure out how to speed up basic cf commands)"""
 
+        self.ensure_sys_path()
+        self.resolve_dir_paths()
         self.ensure_dir_paths()
         self.ensure_store_tables()
-        self.ensure_sys_path()
 
         with self.db_connection() as db:
             if cf.db_tables.get_schema_version(db) != cf.db_tables.SCHEMA_VERSION:
@@ -388,6 +389,9 @@ class Manager:
         return {
             "database_path": self.database_path,
             "cache_path": self.cache_path,
+            "reports_path": self.reports_path,
+            "logs_path": self.logs_path,
+            "default_runs_path": self.default_runs_path,
             "default_pipeline_modules": self.default_pipeline_modules,
             **self.additional_configuration,
         }
@@ -808,27 +812,36 @@ class Manager:
         return results
 
     def ensure_sys_path(self):
+        """Both the project root and the current directory need to be in sys path so that
+        pipeline names can be resolved either relative to root or cwd.
+        """
         if self._sys_paths_added:
             return
-
-        # TODO: find root
-        if self.project_root is None:
-            search_depth = 3
-            prefix = "./"
-            while (
-                not os.path.exists(f"{prefix}{CONFIGURATION_FILE}") and search_depth > 0
-            ):
-                prefix += "../"
-                search_depth -= 1
-            if os.path.exists(f"{prefix}{CONFIGURATION_FILE}"):
-                self.project_root = str(Path(prefix).resolve())
-
-        if self.project_root is not None:
-            sys.path.append(self.project_root)
+        sys.path.append(self.project_root)
         sys.path.append(os.getcwd())
         self._sys_paths_added = True
 
+    def resolve_dir_paths(self):
+        """The configured paths can be defined relative to the project root,
+        meaning they need to be resolved before use in case a different working directory.
+        """
+        if not Path(self.cache_path).is_absolute():
+            self.cache_path = str((Path(self.project_root) / self.cache_path).resolve())
+        if not Path(self.reports_path).is_absolute():
+            self.reports_path = str(
+                (Path(self.project_root) / self.reports_path).resolve()
+            )
+        if not Path(self.logs_path).is_absolute():
+            self.logs_path = str((Path(self.project_root) / self.logs_path).resolve())
+        if not Path(self.database_path).is_absolute():
+            self.database_path = str(
+                (Path(self.project_root) / self.database_path).resolve()
+            )
+
+        # print(self.cache_path)
+
     def ensure_dir_paths(self):
+        """Make sure all configured paths exist, this assumes resolve_dir_paths has been called."""
         database_dir = Path(self.database_path).parent
         database_dir.mkdir(parents=True, exist_ok=True)
         Path(self.cache_path).mkdir(parents=True, exist_ok=True)
@@ -1531,23 +1544,16 @@ class Manager:
     @staticmethod
     def default_manager():
         """Try to find a config file and if not assume some defaults."""
-        # try to find a configuration file in this dir or parent dirs
-        search_depth = 3
-        prefix = ""
-        while not os.path.exists(f"{prefix}{CONFIGURATION_FILE}") and search_depth > 0:
-            prefix += "../"
-            search_depth -= 1
+        config_path = cf.utils.find_root_config(CONFIGURATION_FILE)
 
         config = {}
 
-        if os.path.exists(f"{prefix}{CONFIGURATION_FILE}"):
-            with open(f"{prefix}{CONFIGURATION_FILE}") as infile:
+        if config_path is not None:
+            with open(config_path) as infile:
                 try:
                     config = json.load(infile)
                 except json.decoder.JSONDecodeError as e:
-                    print(
-                        f"Failed to load config file at {prefix}{CONFIGURATION_FILE}: {e}"
-                    )
+                    print(f"Failed to load config file at {config_path}: {e}")
                     # print(infile.read())
                     infile.seek(0)
                     lines = infile.readlines()
