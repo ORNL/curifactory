@@ -194,7 +194,9 @@ def _compute_hash_part(hash_representations: dict[str, tuple[str, Any]]) -> int:
         else:
             # Note that we concatenate the string of the value with the hash key, otherwise if two parameters had eachother's
             # values in another parameter set, they'd compute the same hash which is decidedly not correct.
-            hash_hex = hashlib.md5(f"{hash_key}{hash_rep_value}".encode()).hexdigest()
+            hash_hex = hashlib.md5(
+                f"{hash_key}{hash_rep_value}".encode(), usedforsecurity=False
+            ).hexdigest()
             hash_total += int(hash_hex, 16)
     return hash_total
 
@@ -346,7 +348,7 @@ def add_params_combo_hash(
     hashes_for_key.insert(0, active_key)
 
     hash_key = str(hashes_for_key)
-    hash_str = hashlib.md5(hash_key.encode()).hexdigest()
+    hash_str = hashlib.md5(hash_key.encode(), usedforsecurity=False).hexdigest()
 
     if store_in_registry:
         registry_path = os.path.join(registry_path, "params_registry.json")

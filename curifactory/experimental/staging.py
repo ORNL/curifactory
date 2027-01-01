@@ -444,7 +444,9 @@ class Stage:
             if value is None:
                 continue
 
-            hash_hex = hashlib.md5(f"{key}{value}".encode()).hexdigest()
+            hash_hex = hashlib.md5(
+                f"{key}{value}".encode(), usedforsecurity=False
+            ).hexdigest()
             hash_total += int(hash_hex, 16)
 
         hash_str = f"{hash_total:x}"
